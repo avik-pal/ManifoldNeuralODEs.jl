@@ -1,5 +1,7 @@
 module ManifoldNeuralODEs
 
-# Write your package code here.
+using Lux
+
+abstract type AbstractManifoldNeuralODE <: Lux.AbstractExplicitContainerLayer{(:model,)} end
 
 end
