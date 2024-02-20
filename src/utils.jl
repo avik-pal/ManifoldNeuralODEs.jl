@@ -115,3 +115,12 @@ function batched_pinv(x::AbstractArray{T, 3}) where {T}
     return mapreduce(pinv, (x, y) -> cat(x, y; dims=Val(3)),
         Lux._eachslice(x, Val(3)); init=similar(x, N1, N2, 0))
 end
+
+# Batched Matrix Multiply: Shadow the operator from NNlib.jl
+@inline ⊠(A::AbstractMatrix{T1}, B::AbstractMatrix{T2}) where {T1, T2} = A * B
+@inline ⊠(A::AbstractArray{T1, 3}, B::AbstractArray{T2, 3}) where {T1, T2} = batched_mul(
+    A, B)
+
+# Batched Transpose
+@inline batched_T(x::AbstractMatrix) = transpose(x)
+@inline batched_T(x::AbstractArray) = batched_transpose(x)

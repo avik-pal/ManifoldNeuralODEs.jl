@@ -9,7 +9,7 @@ SciMLBase.isinplace(::StabilizedODEFunction{iip}) where {iip} = iip
 
 function (f::StabilizedODEFunction{false})(u, p, t)
     F, g = f.Fg(u, p, t)
-    return f.f(u, p, t) .- reshape(f.γ * F * vec(g), size(u))
+    return f.f(u, p, t) .- reshape(f.γ .* F ⊠ reshape(g, :, 1, size(u, ndims(u))), size(u))
 end
 
 function StabilizedODEFunction(f::F, g::G, γ) where {F, G}
@@ -21,8 +21,8 @@ function StabilizedODEFunction(odef::ODEFunction, g::G, γ) where {G}
     @assert !iip "Support for inplace StabilizedODEFunction is not yet implemented."
     Fg = @closure (u, p, t) -> begin
         gᵤ = SciMLBase.UJacobianWrapper{false}(g, t, p)
-        J = ForwardDiff.jacobian(gᵤ, u)
-        return J' * pinv(J * J'), g(u, p, t)
+        J = batched_forwarddiff_jacobian(gᵤ, u)
+        return batched_T(J) ⊠ batched_pinv(J ⊠ batched_T(J)), g(u, p, t)
     end
     return StabilizedODEFunction{iip}(odef, Fg, γ)
 end
