@@ -7,14 +7,6 @@ end
 
 SciMLBase.isinplace(::StabilizedODEFunction{iip}) where {iip} = iip
 
-function (f::StabilizedODEFunction{true})(du, u, p, t)
-    g = similar(du)
-    F, g = f.Fg(du, u, p, t)
-    f.f(du, u, p, t)
-    mul!(vec(du), F, vec(g), f.γ, -oneunit(f.γ))
-    return du
-end
-
 function (f::StabilizedODEFunction{false})(u, p, t)
     F, g = f.Fg(u, p, t)
     return f.f(u, p, t) .- reshape(f.γ * F * vec(g), size(u))
@@ -23,20 +15,38 @@ end
 function StabilizedODEFunction(f::F, g::G, γ) where {F, G}
     return StabilizedODEFunction(ODEFunction(f), g, γ)
 end
+
 function StabilizedODEFunction(odef::ODEFunction, g::G, γ) where {G}
     iip = SciMLBase.isinplace(odef)
-    if iip
-        Fg = @closure (du, u, p, t) -> begin
-            gᵤ = SciMLBase.UJacobianWrapper{true}(g, t, p)
-            J = ForwardDiff.jacobian(gᵤ, du, u)
-            return J' * pinv(J * J'), du
-        end
-    else
-        Fg = @closure (u, p, t) -> begin
-            gᵤ = SciMLBase.UJacobianWrapper{false}(g, t, p)
-            J = ForwardDiff.jacobian(gᵤ, u)
-            return J' * pinv(J * J'), g(u, p, t)
-        end
+    @assert !iip "Support for inplace StabilizedODEFunction is not yet implemented."
+    Fg = @closure (u, p, t) -> begin
+        gᵤ = SciMLBase.UJacobianWrapper{false}(g, t, p)
+        J = ForwardDiff.jacobian(gᵤ, u)
+        return J' * pinv(J * J'), g(u, p, t)
     end
     return StabilizedODEFunction{iip}(odef, Fg, γ)
+end
+
+@concrete struct StabilizedNeuralODE{G} <: AbstractManifoldNeuralODE
+    model
+    g::G
+    γ
+    tspan
+    args
+    kwargs
+end
+
+function StabilizedNeuralODE(model, g::G, γ, tspan, args...; kwargs...) where {G}
+    return StabilizedNeuralODE(model, g, γ, tspan, args, kwargs)
+end
+
+function (node::StabilizedNeuralODE{G})(x, ps, st) where {G}
+    model = StatefulLuxLayer(node.model, st)
+
+    dudt(u, p, t) = model(u, p)
+
+    ff = StabilizedODEFunction(ODEFunction{false}(dudt), node.g, node.γ)
+    prob = ODEProblem(ff, x, node.tspan, ps; node.kwargs...)
+
+    return solve(prob, node.args...; node.kwargs...), model.st
 end

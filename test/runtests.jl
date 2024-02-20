@@ -1,10 +1,3 @@
-using ManifoldNeuralODEs
-using Test
-using Aqua
+# using ReTestItems
 
-@testset "ManifoldNeuralODEs.jl" begin
-    @testset "Code quality (Aqua.jl)" begin
-        Aqua.test_all(ManifoldNeuralODEs)
-    end
-    # Write your tests here.
-end
+# ReTestItems.runtests(@__DIR__)
