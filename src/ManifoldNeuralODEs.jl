@@ -9,7 +9,6 @@ import PrecompileTools: @recompile_invalidations
     import CommonSolve: solve!, solve, init
     import ConcreteStructs: @concrete
     import ChainRulesCore: NoTangent, rrule
-    import DiffEqBase: AbsNormTerminationMode
     import DiffEqCallbacks: DiscreteCallback
     import FastClosures: @closure
     import ForwardDiff
@@ -17,7 +16,7 @@ import PrecompileTools: @recompile_invalidations
     import Lux: AbstractExplicitContainerLayer, _eachslice
     import Lux.Experimental: StatefulLuxLayer
     import NNlib: batched_transpose, batched_mul
-    import NonlinearSolve: GaussNewton, NewtonRaphson
+    import NonlinearSolve: SimpleGaussNewton, SimpleNewtonRaphson
     import SciMLBase: NonlinearFunction, NonlinearLeastSquaresProblem, NonlinearProblem,
                       ODEFunction, ODEProblem, UJacobianWrapper, isinplace,
                       successful_retcode, terminate!, u_modified!, reinit!

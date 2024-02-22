@@ -51,9 +51,7 @@ function __manifold_initialize(
     else
         NonlinearProblem(nlfunc, u, integrator.p)
     end
-    affect!.nlcache = init(
-        nlprob, affect!.nlsolve; termination_condition=AbsNormTerminationMode(),
-        maxiters=10, affect!.kwargs...)
+    affect!.nlcache = init(nlprob, affect!.nlsolve; maxiters=10, affect!.kwargs...)
     u_modified!(integrator, false)
 end
 

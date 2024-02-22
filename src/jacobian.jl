@@ -1,3 +1,4 @@
+# The contents of this file will eventually be upstreamed into `Lux.jl`
 # Internal Implementation Details
 struct ManifoldNeuralODEsTag end
 
@@ -46,10 +47,17 @@ end
 @generated function __batched_value_and_jacobian(
         ad::AutoForwardDiff{CK}, f::F, u::AbstractMatrix{T}) where {CK, F, T}
     if CK === nothing || CK ≤ 0
-        rType = Tuple{u, parameterless_type(u){T, 3}}
-        return quote
-            ck = Val(batched_pickchunksize(u))
-            return __batched_value_and_jacobian(ad, f, u, ck)::$(rType)
+        if __assert_type(u)
+            rType = Tuple{u, parameterless_type(u){T, 3}}
+            return quote
+                ck = Val(batched_pickchunksize(u))
+                return __batched_value_and_jacobian(ad, f, u, ck)::$(rType)
+            end
+        else # Cases like ReverseDiff over ForwardDiff
+            return quote
+                ck = Val(batched_pickchunksize(u))
+                return __batched_value_and_jacobian(ad, f, u, ck)
+            end
         end
     end
     return quote

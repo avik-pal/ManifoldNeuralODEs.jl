@@ -30,3 +30,6 @@ end
     (CK === nothing || CK ≤ 0) && return :(batched_pickchunksize(u))
     return :(CK)
 end
+
+# Assert Type
+Base.@assume_effects :total __assert_type(x)=true
