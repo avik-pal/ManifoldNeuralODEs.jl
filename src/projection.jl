@@ -41,7 +41,7 @@ end
 function __manifold_initialize(
         affect!::BatchedManifoldProjection{nlls}, u, t, integrator) where {nlls}
     jac = @closure (u, p) -> begin
-        J = batched_jacobian(affect!.jacobian_ad, Base.Fix2(affect!.g, p), u)
+        J = batched_jacobian(affect!.jacobian_ad, affect!.g, u, p)
         return BlockDiagonal(_eachslice(J, Val(3)))
     end
 

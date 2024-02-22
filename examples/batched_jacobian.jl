@@ -30,7 +30,7 @@ end
 #     return ReverseDiff.compile(ReverseDiff.GradientTape(f, (x, p)))
 # end
 
-x = rand(13, 128)
+x = rand(256, 128)
 p = rand(256)
 
 x_and_p = ComponentArray(; x, p)

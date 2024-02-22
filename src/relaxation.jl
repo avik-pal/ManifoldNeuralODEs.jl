@@ -17,14 +17,21 @@ function StabilizedODEFunction(f::F, g::G, γ; kwargs...) where {F, G}
     return StabilizedODEFunction(ODEFunction(f), g, γ; kwargs...)
 end
 
-function StabilizedODEFunction(
-        odef::ODEFunction, g::G, γ; jacobian_ad=AutoForwardDiff()) where {G}
+function StabilizedODEFunction(odef::ODEFunction, g::G, γ; manifold_jacobian::MJ=nothing,
+        jacobian_ad=AutoForwardDiff()) where {G, MJ}
     iip = isinplace(odef)
     @assert !iip "Support for inplace StabilizedODEFunction is not yet implemented."
-    Fg = @closure (u, p, t) -> begin
-        gᵤ = UJacobianWrapper{false}(g, t, p)
-        J = batched_jacobian(jacobian_ad, gᵤ, u)
-        return batched_T(J) ⊠ batched_pinv(J ⊠ batched_T(J)), g(u, p, t)
+    if manifold_jacobian === nothing
+        Fg = @closure (u, p, t) -> begin
+            gᵤ = @closure (u, p) -> g(u, p, t)
+            J = batched_jacobian(jacobian_ad, gᵤ, u, p)
+            return batched_T(J) ⊠ batched_pinv(J ⊠ batched_T(J)), g(u, p, t)
+        end
+    else
+        Fg = @closure (u, p, t) -> begin
+            J = manifold_jacobian(g, u, p, t)
+            return batched_T(J) ⊠ batched_pinv(J ⊠ batched_T(J)), g(u, p, t)
+        end
     end
     return StabilizedODEFunction{iip}(odef, Fg, γ)
 end
@@ -45,7 +52,7 @@ function StabilizedNeuralODE(
 end
 
 function (node::StabilizedNeuralODE{G})(x, ps, st) where {G}
-    model = StatefulLuxLayer(node.model, st)
+    model = StatefulLuxLayer(node.model, nothing, st)
 
     dudt(u, p, t) = model(u, p)
 

@@ -24,11 +24,13 @@ end
 
 abstract type AbstractManifoldNeuralODE <: AbstractExplicitContainerLayer{(:model,)} end
 
+include("neuralode.jl")
 include("relaxation.jl")
 include("projection.jl")
 include("jacobian.jl")
 include("utils.jl")
 
+export NeuralODE
 export StabilizedODEFunction, StabilizedNeuralODE
 export BatchedManifoldProjection
 
