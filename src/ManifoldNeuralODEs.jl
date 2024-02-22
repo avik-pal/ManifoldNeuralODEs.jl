@@ -3,21 +3,34 @@ module ManifoldNeuralODEs
 import PrecompileTools: @recompile_invalidations
 
 @recompile_invalidations begin
-    using ArrayInterface, ChainRulesCore, ConcreteStructs, DiffEqCallbacks, FastClosures,
-          ForwardDiff, LinearAlgebra, Lux, SciMLBase
-
-    using Zygote
-
-    import ChainRulesCore as CRC
-    import Lux.Experimental: @compact, StatefulLuxLayer
+    import ADTypes: AutoForwardDiff
+    import ArrayInterface: parameterless_type
+    import BlockDiagonals: BlockDiagonal
+    import CommonSolve: solve!, solve, init
+    import ConcreteStructs: @concrete
+    import ChainRulesCore: NoTangent, rrule
+    import DiffEqBase: AbsNormTerminationMode
+    import DiffEqCallbacks: DiscreteCallback
+    import FastClosures: @closure
+    import ForwardDiff
+    import LinearAlgebra: pinv
+    import Lux: AbstractExplicitContainerLayer, _eachslice
+    import Lux.Experimental: StatefulLuxLayer
+    import NNlib: batched_transpose, batched_mul
+    import NonlinearSolve: GaussNewton, NewtonRaphson
+    import SciMLBase: NonlinearFunction, NonlinearLeastSquaresProblem, NonlinearProblem,
+                      ODEFunction, ODEProblem, UJacobianWrapper, isinplace,
+                      successful_retcode, terminate!, u_modified!, reinit!
 end
 
-abstract type AbstractManifoldNeuralODE <: Lux.AbstractExplicitContainerLayer{(:model,)} end
+abstract type AbstractManifoldNeuralODE <: AbstractExplicitContainerLayer{(:model,)} end
 
-include("stabilized.jl")
+include("relaxation.jl")
 include("projection.jl")
+include("jacobian.jl")
 include("utils.jl")
 
 export StabilizedODEFunction, StabilizedNeuralODE
+export BatchedManifoldProjection
 
 end
