@@ -33,3 +33,4 @@ end
 
 # Assert Type
 Base.@assume_effects :total __assert_type(x)=true
+Base.@assume_effects :total __assert_type(::Type{<:AbstractArray{<:ForwardDiff.Dual}})=false

@@ -8,7 +8,7 @@ import PrecompileTools: @recompile_invalidations
     import BlockDiagonals: BlockDiagonal
     import CommonSolve: solve!, solve, init
     import ConcreteStructs: @concrete
-    import ChainRulesCore: NoTangent, rrule
+    import ChainRulesCore: HasReverseMode, NoTangent, RuleConfig, rrule, rrule_via_ad
     import DiffEqCallbacks: DiscreteCallback
     import FastClosures: @closure
     import ForwardDiff
