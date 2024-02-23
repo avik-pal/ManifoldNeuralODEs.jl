@@ -32,6 +32,6 @@ include("utils.jl")
 
 export NeuralODE
 export StabilizedODEFunction, StabilizedNeuralODE
-export BatchedManifoldProjection
+export BatchedManifoldProjection, ManifoldProjectedNeuralODE
 
 end
