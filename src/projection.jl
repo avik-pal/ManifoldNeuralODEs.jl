@@ -38,12 +38,17 @@ function (p::BatchedManifoldProjection{nlls, nocache})(integrator) where {nlls, 
         sol = solve!(p.nlcache)
     end
 
-    if !successful_retcode(sol)
+    # If sol is a reversediff trackedarray let it pass through
+    if hasmethod(successful_retcode, Tuple{typeof(sol)}) && !successful_retcode(sol)
         terminate!(integrator, sol.retcode)
         return
     end
 
-    copyto!(integrator.u, sol.u)
+    if hasfield(typeof(sol), :u)
+        copyto!(integrator.u, sol.u)
+    else
+        copyto!(integrator.u, sol)
+    end
 end
 
 @inline function __manifold_initialize(cb, u, t, integrator)

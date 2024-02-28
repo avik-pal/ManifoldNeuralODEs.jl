@@ -4,6 +4,10 @@
 [![Coverage](https://codecov.io/gh/LuxDL/ManifoldNeuralODEs.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/LuxDL/ManifoldNeuralODEs.jl)
 [![Aqua](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
 
+> [!WARNING]
+> This is a research repository and will not be registry. Models here will be made available
+> through Boltz.jl
+
 Solve Neural ODEs on arbitrary manifolds in Julia. Implemented Techniques include:
 
 1. [Stabilized Neural ODEs](https://openreview.net/forum?id=zO2dAQfvH): This effectively
