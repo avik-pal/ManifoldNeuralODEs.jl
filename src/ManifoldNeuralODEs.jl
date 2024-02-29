@@ -15,6 +15,7 @@ import PrecompileTools: @recompile_invalidations
     import FastClosures: @closure
     import ForwardDiff
     import LinearAlgebra: pinv
+    import LinearSolve
     import Lux: AbstractExplicitContainerLayer, _eachslice, StatefulLuxLayer
     import NNlib: batched_transpose, batched_mul
     import NonlinearSolve: SimpleGaussNewton, SimpleNewtonRaphson, GaussNewton, TrustRegion,
@@ -24,8 +25,9 @@ import PrecompileTools: @recompile_invalidations
                       NonlinearLeastSquaresProblem, NonlinearProblem, ODEFunction,
                       ODEProblem, UJacobianWrapper, isinplace, successful_retcode,
                       terminate!, u_modified!, reinit!, remake, TrackerOriginator,
-                      ReverseDiffOriginator, ChainRulesOriginator, ADOriginator
+                      ReverseDiffOriginator, ChainRulesOriginator, ADOriginator, SciMLBase
     import SciMLSensitivity
+    import Zygote
 end
 
 abstract type AbstractManifoldNeuralODE <: AbstractExplicitContainerLayer{(:model,)} end

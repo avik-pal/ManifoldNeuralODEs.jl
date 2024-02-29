@@ -25,6 +25,12 @@ end
 function _concrete_solve_adjoint(
         prob::NonlinearLeastSquaresProblem, alg, sensealg::NLLSForwardSensitivity,
         u0, p, originator::ADOriginator, args...; kwargs...)
+    was_scalar = false
+    if p isa Number # See https://github.com/SciML/DiffEqBase.jl/issues/1013
+        was_scalar = true
+        p = [p]
+    end
+
     _prob = remake(prob; u0, p)
     sol = solve(_prob, alg, args...; kwargs...)
     proj = ProjectTo(p)
@@ -34,6 +40,7 @@ function _concrete_solve_adjoint(
             solve(remake(prob; u0, p=p_), alg).u
         end
         ∂p = proj(vec(Δ' * J))
+        was_scalar && (∂p = ∂p[1])
         if originator isa TrackerOriginator || originator isa ReverseDiffOriginator
             return (NoTangent(), NoTangent(), NoTangent(), ∂p, NoTangent(),
                 ntuple(_ -> NoTangent(), length(args))...)
@@ -45,15 +52,34 @@ function _concrete_solve_adjoint(
     return sol, ∇nlls_forward_sensitivity
 end
 
-# @concrete struct NLLSImplicitAdjoint <:
+# @concrete struct ImplicitFunctionAdjoint <:
 #                  AbstractAdjointSensitivityAlgorithm{0, true, nothing}
 #     autojacvec
 #     linsolve
 #     linsolve_kwargs
 # end
 
-# Base.@pure function NLLSImplicitAdjoint(; autojacvec = nothing, linsolve = nothing,
+# Base.@pure function ImplicitFunctionAdjoint(; autojacvec = nothing, linsolve = nothing,
 #         linsolve_kwargs = (;))
-#     return SteadyStateAdjoint{chunk_size, autodiff, diff_type, typeof(autojacvec),
-#         typeof(linsolve), typeof(linsolve_kwargs)}(autojacvec, linsolve, linsolve_kwargs)
+#     return ImplicitFunctionAdjoint(autojacvec, linsolve, linsolve_kwargs)
+# end
+
+# # Assume `f` is a OOP function with signature `f(u, p)`. Solves for `f(u, p) = 0`
+# function ImplicitFunctionAdjointProblem(f::F, u, p; dgdu::DG1=nothing, dgdp::DG2=nothing,
+#         g::G=nothing, kwargs...) where {F, DG1, DG2, G}
+#     if dgdu === nothing && dgdp === nothing && g === nothing
+#         error("Either `dgdu`, `dgdp`, or `g` must be specified.")
+#     end
+
+#     p === DiffEqBase.NullParameters() &&
+#         error("Your model does not have parameters, and thus it is impossible to calculate \
+#                the derivative of the solution with respect to the parameters. Your model \
+#                must have parameters to use parameter sensitivity calculations!")
+
+#     needs_concrete_jac = ifelse(SciMLBase.has_adjoint(f), false,
+#         ifelse(linsolve === nothing, length(u) ≤ 50, __needs_concrete_A(linsolve)))
+
+#     1
+
+#     return
 # end

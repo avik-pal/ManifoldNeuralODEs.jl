@@ -84,9 +84,9 @@ function __manifold_initialize(affect!::BatchedManifoldProjection{nlls, nocache}
     u_modified!(integrator, false)
 end
 
-function BatchedManifoldProjection(
-        g; jacobian_ad=AutoForwardDiff(), nlsolve=missing, save=true,
-        manifold_jacobian=nothing, nlls=Val(true), nocache=Val(true), kwargs...)
+function BatchedManifoldProjection(g; jacobian_ad=AutoForwardDiff(), nlsolve=missing,
+        save=true, manifold_jacobian=nothing, nlls=Val(true),
+        nocache=Val(true), projection_threshold=nothing, kwargs...)
     # `nothing` is a valid solver, so this need to be `missing`
     _nlls = _unwrap_val(nlls)
     _nocache = _unwrap_val(nocache)
@@ -95,7 +95,12 @@ function BatchedManifoldProjection(
     affect! = BatchedManifoldProjection{_nlls, _nocache}(
         FixedTimeDynamics(g, 0), manifold_jacobian,
         FixedTimeDynamics(manifold_jacobian, 0), jacobian_ad, nothing, _nlsolve, kwargs)
-    condition = (u, t, integrator) -> true
+    if projection_threshold !== nothing
+        condition = (u, t, integrator) -> maximum(abs, g(u, integrator.p, t)) >
+                                          projection_threshold
+    else
+        condition = (u, t, integrator) -> true
+    end
     return DiscreteCallback(
         condition, affect!; initialize=__manifold_initialize, save_positions=(false, save))
 end
@@ -124,16 +129,13 @@ function (node::ManifoldProjectedNeuralODE{G})(x, ps, st) where {G}
     dudt(u, p, t) = model(u, p)
 
     ff = ODEFunction{false}(dudt)
-    callback = BatchedManifoldProjection(
-        node.g; node.jacobian_ad, node.manifold_jacobian, node.callback_kwargs...)
+    callback = BatchedManifoldProjection(node.g; node.jacobian_ad, node.manifold_jacobian,
+        save=false, node.callback_kwargs...)
 
     haskey(node.kwargs, :callback) &&
         (callback = CallbackSet(callback, node.kwargs[:callback]))
 
     prob = ODEProblem(ff, x, node.tspan, ps)
 
-    return (
-        solve(prob, node.args...; save_everystep=false,
-            save_end=false, node.kwargs..., callback),
-        model.st)
+    return (solve(prob, node.args...; node.kwargs..., callback), model.st)
 end

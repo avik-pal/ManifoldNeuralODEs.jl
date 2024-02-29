@@ -36,3 +36,6 @@ Base.@assume_effects :total __assert_type(x)=true
 Base.@assume_effects :total __assert_type(::Type{<:AbstractArray{<:ForwardDiff.Dual}})=false
 Base.@assume_effects :total __assert_type(::Type{<:ReverseDiff.TrackedArray})=false
 Base.@assume_effects :total __assert_type(::Type{<:AbstractArray{<:ReverseDiff.TrackedReal}})=false
+
+@inline __needs_concrete_A(l) = LinearSolve.needs_concrete_A(l)
+@inline __needs_concrete_A(::Nothing) = false
