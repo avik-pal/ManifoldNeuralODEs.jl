@@ -44,12 +44,11 @@ function (p::BatchedManifoldProjection{nlls, nocache})(integrator) where {nlls, 
         return
     end
 
-    if hasfield(typeof(sol), :u)
-        copyto!(integrator.u, sol.u)
-    else
-        copyto!(integrator.u, sol)
-    end
+    __copy_to_integrator!(integrator, sol)
 end
+
+__copy_to_integrator!(integrator, sol::AbstractArray) = copyto!(integrator.u, sol)
+__copy_to_integrator!(integrator, sol) = copyto!(integrator.u, sol.u)
 
 @inline function __manifold_initialize(cb, u, t, integrator)
     return __manifold_initialize(cb.affect!, u, t, integrator)

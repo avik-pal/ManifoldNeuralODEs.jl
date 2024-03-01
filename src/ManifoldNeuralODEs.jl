@@ -3,7 +3,7 @@ module ManifoldNeuralODEs
 import PrecompileTools: @recompile_invalidations
 
 @recompile_invalidations begin
-    import ADTypes: AutoForwardDiff
+    import ADTypes: AutoForwardDiff, AutoZygote
     import ArrayInterface: parameterless_type
     import BlockDiagonals: BlockDiagonal
     import CommonSolve: solve!, solve, init
@@ -14,7 +14,8 @@ import PrecompileTools: @recompile_invalidations
     import DiffEqCallbacks: DiscreteCallback
     import FastClosures: @closure
     import ForwardDiff
-    import LinearAlgebra: pinv
+    import Functors: fmap
+    import LinearAlgebra: pinv, lu!, issuccess
     import LinearSolve
     import Lux: AbstractExplicitContainerLayer, _eachslice, StatefulLuxLayer
     import NNlib: batched_transpose, batched_mul
@@ -37,11 +38,13 @@ include("relaxation.jl")
 include("projection.jl")
 include("jacobian.jl")
 include("utils.jl")
+include("parameter_handling.jl")
 include("adjoint.jl")
+include("implicit_function.jl")
 
 export NeuralODE
 export StabilizedODEFunction, StabilizedNeuralODE
 export BatchedManifoldProjection, ManifoldProjectedNeuralODE
-export NLLSForwardSensitivity
+export NLLSForwardSensitivity, ImplicitFunctionAdjoint
 
 end

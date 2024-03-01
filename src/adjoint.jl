@@ -52,34 +52,47 @@ function _concrete_solve_adjoint(
     return sol, ∇nlls_forward_sensitivity
 end
 
-# @concrete struct ImplicitFunctionAdjoint <:
-#                  AbstractAdjointSensitivityAlgorithm{0, true, nothing}
-#     autojacvec
-#     linsolve
-#     linsolve_kwargs
-# end
+@kwdef @concrete struct ImplicitFunctionAdjoint <:
+                        AbstractAdjointSensitivityAlgorithm{0, true, nothing}
+    batchsize::Int  # ReverseDiff Problem, this must be specified
+    jacobian_ad = AutoForwardDiff()
+    reverse_ad = AutoZygote()
+    forward_ad = AutoForwardDiff()
+    linsolve = nothing
+    linsolve_kwargs = (;)
+end
 
-# Base.@pure function ImplicitFunctionAdjoint(; autojacvec = nothing, linsolve = nothing,
-#         linsolve_kwargs = (;))
-#     return ImplicitFunctionAdjoint(autojacvec, linsolve, linsolve_kwargs)
-# end
+function _concrete_solve_adjoint(
+        prob::NonlinearLeastSquaresProblem, alg, sensealg::ImplicitFunctionAdjoint,
+        u0, p, originator::ADOriginator, args...; kwargs...)
+    was_scalar = false
+    if p isa Number # See https://github.com/SciML/DiffEqBase.jl/issues/1013
+        was_scalar = true
+        p = [p]
+    end
+    isinplace(prob) &&
+        error("`ImplicitFunctionAdjoint` does not support inplace algorithms.")
 
-# # Assume `f` is a OOP function with signature `f(u, p)`. Solves for `f(u, p) = 0`
-# function ImplicitFunctionAdjointProblem(f::F, u, p; dgdu::DG1=nothing, dgdp::DG2=nothing,
-#         g::G=nothing, kwargs...) where {F, DG1, DG2, G}
-#     if dgdu === nothing && dgdp === nothing && g === nothing
-#         error("Either `dgdu`, `dgdp`, or `g` must be specified.")
-#     end
+    # FIXME: ReverseDiff drops all fields of the problem
 
-#     p === DiffEqBase.NullParameters() &&
-#         error("Your model does not have parameters, and thus it is impossible to calculate \
-#                the derivative of the solution with respect to the parameters. Your model \
-#                must have parameters to use parameter sensitivity calculations!")
+    u0 = reshape(u0, :, sensealg.batchsize)  # ReverseDiff Problem flattens everything
 
-#     needs_concrete_jac = ifelse(SciMLBase.has_adjoint(f), false,
-#         ifelse(linsolve === nothing, length(u) ≤ 50, __needs_concrete_A(linsolve)))
+    _prob = remake(prob; u0, p)
+    sol = solve(_prob, alg, args...; kwargs...)
+    proj = ProjectTo(p)
 
-#     1
+    function ∇implicit_function(Δ)
+        ∂p_ = ImplicitFunctionAdjointProblem(
+            sensealg, _prob, sol, reshape(Δ, :, sensealg.batchsize))
+        ∂p = ∂p_ === nothing ? NoTangent() : proj(∂p_)
+        (was_scalar && !(∂p isa NoTangent())) && (∂p = ∂p[1])
+        if originator isa TrackerOriginator || originator isa ReverseDiffOriginator
+            return (NoTangent(), NoTangent(), NoTangent(), ∂p, NoTangent(),
+                ntuple(_ -> NoTangent(), length(args))...)
+        end
+        return (NoTangent(), NoTangent(), NoTangent(), NoTangent(), ∂p,
+            NoTangent(), ntuple(_ -> NoTangent(), length(args))...)
+    end
 
-#     return
-# end
+    return sol, ∇implicit_function
+end

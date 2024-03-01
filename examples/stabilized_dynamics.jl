@@ -16,9 +16,9 @@ g_jac(u, p, t) = reshape(2 .* u, 1, size(u)...)
 cb = BatchedManifoldProjection(
     g; nlsolve=SimpleGaussNewton(), save=false, abstol=1e-6, reltol=1e-3)
 prob = ODEProblem(f, u0, (0.0f0, 5.0f0))
-sol_true = solve(prob, Vern9(); callback=cb, saveat=0.01)
+sol_true = solve(prob, VCAB3(); callback=cb, saveat=0.01)
 
-sol_true_2 = solve(remake(prob; tspan=(0.0f0, 50.0f0)), Vern9(); callback=cb)
+sol_true_2 = solve(remake(prob; tspan=(0.0f0, 50.0f0)), VCAB3(); callback=cb)
 
 plot(sol_true_2)
 
@@ -220,10 +220,9 @@ save("stabilized_neuralode.svg", fig)
 
 # Use manifold projection using nonlinear solvers
 mnode = ManifoldProjectedNeuralODE(
-    model, g, prob.tspan, Tsit5(); abstol=1e-6, reltol=1e-3, saveat=sol_true.t,
+    model, g, prob.tspan, Vern7(); abstol=1e-6, reltol=1e-3, saveat=sol_true.t,
     sensealg=BacksolveAdjoint(; autojacvec=ReverseDiffVJP()),
-    manifold_jacobian=g_jac, jacobian_ad=AutoForwardDiff(; chunksize=2),
-    callback_kwargs=(; projection_threshold=1e-6))
+    manifold_jacobian=g_jac, jacobian_ad=AutoForwardDiff(; chunksize=2))
 ps_mnode, st_mnode = Lux.setup(Xoshiro(0), mnode)
 ps_mnode = ComponentArray(ps_mnode)
 
@@ -235,7 +234,7 @@ opt_f = OptimizationFunction(__opt_mnode, AutoZygote())
 opt_prob = OptimizationProblem(opt_f, ps_mnode, nothing)
 
 mnode_test = ManifoldProjectedNeuralODE(
-    model, g, (0.0f0, 50.0f0), Tsit5(); abstol=1e-6, reltol=1e-3,
+    model, g, (0.0f0, 50.0f0), Vern9(); abstol=1e-9, reltol=1e-6,
     manifold_jacobian=g_jac, jacobian_ad=AutoForwardDiff(; chunksize=2))
 
 begin
@@ -263,7 +262,7 @@ begin
 end
 
 mnode_test_final = ManifoldProjectedNeuralODE(
-    model, g, (0.0f0, 100.0f0), Tsit5(); abstol=1e-6, reltol=1e-3,
+    model, g, (0.0f0, 100.0f0), Vern9(); abstol=1e-9, reltol=1e-6,
     manifold_jacobian=g_jac, jacobian_ad=AutoForwardDiff(; chunksize=2), saveat=0.001f0)
 
 ps_mnode_final = res2.u
