@@ -16,7 +16,7 @@ end
 
 function obj(p)
     prob_oop = NonlinearLeastSquaresProblem{false}(loss_function, θ_init, p)
-    sol = solve(prob_oop, SimpleGaussNewton(); sensealg = NLLSForwardSensitivity())
+    sol = solve(prob_oop, SimpleGaussNewton(); sensealg = ImplicitForwardSensitivity())
     return sum(abs2, sol.u)
 end
 
@@ -26,3 +26,21 @@ end
 
 @btime gs_zyg = Zygote.gradient(obj, x)
 
+
+function obj2(p; sensealg = ImplicitForwardSensitivity())
+    ff(u, p) = u .^ 2 .- p[1]
+    prob_oop = NonlinearProblem{false}(ff, rand(5), p)
+    sol = solve(prob_oop, SimpleNewtonRaphson(); sensealg)
+    return sum(abs2, sol.u)
+end
+
+p = [4.0]
+
+obj2(p)
+
+ForwardDiff.gradient(obj2, p)
+
+Zygote.gradient(obj2, p)
+
+
+Zygote.gradient(p -> obj2(p; sensealg = ImplicitFunctionAdjoint()), p)

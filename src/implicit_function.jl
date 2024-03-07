@@ -1,4 +1,9 @@
-# function allocate_implicit_function_diffcache() end
+# This is a prototype for the future implementation in SciMLSensitivity.jl
+# This handles several cases
+#    1. Nonlinear Equations
+#    2. Nonlinear Least Squares
+#    3. Steady State Problems
+#    4. Unconstrained Optimization
 
 # Assume `f` is a OOP function with signature `f(u, p)`. Solves for `f(u, p) = 0`
 # Currently hardcoded for OOP problems
@@ -30,10 +35,9 @@
 
     if needs_concrete_jac
         if linsolve === nothing && isempty(linsolve_kwargs)
-            # FIXME: BlockDiagonal is a pretty weird library throws singular exception but Array works
-            A_ = Array(BlockDiagonal(_eachslice(∂f∂u, Val(3))))
+            A_ = BlockDiagonal(_eachslice(∂f∂u, Val(3)))
             b_ = vec(∂g∂u)
-            A_fact = lu!(A_; check = false)
+            A_fact = lu!(A_; check=false)
             if issuccess(A_fact)
                 λ = A_fact \ b_
             else
@@ -48,7 +52,7 @@
 
     if sensealg.reverse_ad isa AutoZygote
         y, pb_f = Zygote.pullback(f, u, p)
-        dgdp = recursive_neg!(last(pb_f(reshape(λ, size(y)))))
+        dgdp = recursive_neg!!(last(pb_f(reshape(λ, size(y)))))
     else
         error("Not Implemented")
     end
@@ -84,4 +88,50 @@ function ImplicitFunctionAdjointProblem(
     return ImplicitFunctionAdjointProblem(sensealg, F, sol.u, sol.prob.p, ∂g∂u)
 end
 
-# TODO: Do for `prob::NonlinearProblem` and `prob::SteadyStateProblem` as well
+function ImplicitFunctionAdjointProblem(
+        sensealg::ImplicitFunctionAdjoint, prob::NonlinearProblem, sol, ∂g∂u)
+    return ImplicitFunctionAdjointProblem(sensealg, prob, sol, ∂g∂u, sol.alg)
+end
+
+# A bit hacky I know
+function ImplicitFunctionAdjointProblem(
+        sensealg::ImplicitFunctionAdjoint, prob::NonlinearProblem, sol, ∂g∂u, alg)
+    return ImplicitFunctionAdjointProblem(
+        sensealg, prob.f, sol.u, sol.prob.p, ∂g∂u; jac=prob.f.jac, vjp=prob.f.vjp)
+end
+
+function ImplicitFunctionAdjointProblem(
+        sensealg::ImplicitFunctionAdjoint, prob::NonlinearProblem,
+        sol, ∂g∂u, alg::SimpleNewtonRaphsonProjector)
+    J = if prob.f.jac === nothing  # Should be cached from the forward pass
+        if alg.ad isa AutoForwardDiff
+            batched_jacobian(alg.ad, prob.f, prob.u0, prob.p)
+        else
+            error("Not implemented yet.")
+        end
+    else
+        prob.f.jac(prob.u0, prob.p)
+    end
+
+    if ndims(J) == 3
+        ∂F∂λ = BlockDiagonal(_eachslice(J ⊠ batched_T(J), Val(3)))
+        ∂g∂λ = vec(reshape(∂g∂u, 1, :, size(J, 3)) ⊠ batched_T(J))
+    elseif J isa BlockDiagonal
+        ∂F∂λ = J * J'
+        J_ = reduce((x, y) -> cat(x, y; dims=Val(3)), J.blocks)
+        ∂g∂λ = vec(reshape(∂g∂u, 1, :, size(J_, 3)) ⊠ batched_T(J_))
+    else
+        error("Not Implemented")
+    end
+
+    y = ∂F∂λ' \ ∂g∂λ
+
+    if sensealg.reverse_ad isa AutoZygote
+        res, pb_f = Zygote.pullback(prob.f, sol.u, prob.p)
+        dgdp = recursive_neg!!(last(pb_f(reshape(y, size(res)))))
+    else
+        error("Not Implemented")
+    end
+
+    return dgdp
+end

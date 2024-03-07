@@ -13,8 +13,7 @@ g(u, p, t) = reshape(u[1, :] .^ 2 .+ u[2, :] .^ 2 .- 2, 1, :)
 
 g_jac(u, p, t) = reshape(2 .* u, 1, size(u)...)
 
-cb = BatchedManifoldProjection(
-    g; nlsolve=SimpleGaussNewton(), save=false, abstol=1e-6, reltol=1e-3)
+cb = BatchedManifoldProjection(g; save=false, abstol=1e-6, reltol=1e-3)
 prob = ODEProblem(f, u0, (0.0f0, 5.0f0))
 sol_true = solve(prob, VCAB3(); callback=cb, saveat=0.01)
 
@@ -45,9 +44,8 @@ end
 # CONFIG
 function loss_neuralode_no_penalty(model, u0, target, ps, st)
     sol = first(model(u0, ps, st))
-
     loss = 0.0f0
-    for i in eachindex(sol_true.u)
+    for i in eachindex(sol.u)
         loss += mean(abs2, sol.u[i] .- target.u[i])
     end
     return loss / length(sol_true.u)
@@ -56,7 +54,7 @@ end
 function loss_neuralode_soft_penalty(model, u0, target, ps, st, g, λ)
     sol = first(model(u0, ps, st))
     l1 = 0.0f0
-    for i in eachindex(sol_true.u)
+    for i in eachindex(sol.u)
         l1 += mean(abs2, sol.u[i] .- target.u[i])
     end
     l1 /= length(sol_true.u)
@@ -220,9 +218,10 @@ save("stabilized_neuralode.svg", fig)
 
 # Use manifold projection using nonlinear solvers
 mnode = ManifoldProjectedNeuralODE(
-    model, g, prob.tspan, Vern7(); abstol=1e-6, reltol=1e-3, saveat=sol_true.t,
+    model, g, prob.tspan, VCAB3(); abstol=1e-3, reltol=1e-3, saveat=sol_true.t,
     sensealg=BacksolveAdjoint(; autojacvec=ReverseDiffVJP()),
-    manifold_jacobian=g_jac, jacobian_ad=AutoForwardDiff(; chunksize=2))
+    manifold_jacobian=g_jac, jacobian_ad=AutoForwardDiff(; chunksize=2),
+    callback_kwargs=(; sensealg=ImplicitFunctionAdjoint()), verbose = false)
 ps_mnode, st_mnode = Lux.setup(Xoshiro(0), mnode)
 ps_mnode = ComponentArray(ps_mnode)
 

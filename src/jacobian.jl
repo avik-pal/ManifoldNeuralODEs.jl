@@ -184,8 +184,8 @@ end
 
 # Exposed API
 function batched_jacobian(ad::AutoForwardDiff, f::F, u::AbstractVector{T}, p) where {F, T}
-    tag = ad.tag === nothing ? ForwardDiff.Tag{ManifoldNeuralODEsTag, eltype(u)}() : ad.tag
     _f = Base.Fix2(f, p)
+    tag = ad.tag === nothing ? ForwardDiff.Tag{typeof(_f), eltype(u)}() : ad.tag
     cfg = ForwardDiff.JacobianConfig(_f, u, ForwardDiff.Chunk{get_chunksize(ad, u)}(), tag)
     J = ForwardDiff.jacobian(_f, u, cfg)
     (__assert_type(u) && Base.issingletontype(F)) && return J::parameterless_type(u){T, 2}
