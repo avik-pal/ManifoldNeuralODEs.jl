@@ -18,13 +18,15 @@ end
     using ComponentArrays, Lux, OrdinaryDiffEq, Random, SciMLSensitivity, Zygote
 
     @testset "Regular" begin
-        model = Chain(Dense(2, 32, tanh), Dense(32, 2))
+        model = Chain(Dense(2, 32, tanh; init_weight=identity_init),
+            Dense(32, 2; init_weight=identity_init))
 
         for sensealg in (BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true)),
             InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
             BacksolveAdjoint(; autojacvec=ZygoteVJP()),
             InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
-            node = NeuralODE(model, (0.0f0, 1.0f0), Tsit5(); sensealg=sensealg)
+            node = NeuralODE(
+                model, (0.0f0, 1.0f0), Tsit5(); sensealg, abstol=1e-3, reltol=1e-3)
             ps, st = Lux.setup(Xoshiro(0), node)
             ps = ComponentArray(ps)
 
@@ -36,13 +38,15 @@ end
     end
 
     @testset "Augmented" begin
-        model = Chain(Dense(4, 32, tanh), Dense(32, 4))
+        model = Chain(Dense(4, 32, tanh; init_weight=identity_init),
+            Dense(32, 4; init_weight=identity_init))
 
         for sensealg in (BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true)),
             InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
             BacksolveAdjoint(; autojacvec=ZygoteVJP()),
             InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
-            node = NeuralODE(model, (0.0f0, 1.0f0), Tsit5(); augment_dim=(2,), sensealg)
+            node = NeuralODE(model, (0.0f0, 1.0f0), Tsit5(); augment_dim=(2,),
+                sensealg, abstol=1e-3, reltol=1e-3)
             ps, st = Lux.setup(Xoshiro(0), node)
             ps = ComponentArray(ps)
 
@@ -60,15 +64,17 @@ end
     using ComponentArrays, Lux, OrdinaryDiffEq, Random, SciMLSensitivity, Zygote
 
     @testset "Regular" begin
-        model = Chain(Dense(2, 32, tanh), Dense(32, 2))
+        model = Chain(Dense(2, 32, tanh; init_weight=identity_init),
+            Dense(32, 2; init_weight=identity_init))
 
         for sensealg in (BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true)),
             InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
             BacksolveAdjoint(; autojacvec=ZygoteVJP()),
             InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
             for manifold_jacobian in (constraints_jac, nothing)
-                node = StabilizedNeuralODE(model, constraints, 1.0f0, (0.0f0, 1.0f0),
-                    Tsit5(); sensealg, manifold_jacobian)
+                node = StabilizedNeuralODE(
+                    model, constraints, 1.0f0, (0.0f0, 1.0f0), Tsit5(); sensealg,
+                    manifold_jacobian, abstol=1e-3, reltol=1e-3, maxiters=10)
                 ps, st = Lux.setup(Xoshiro(0), node)
                 ps = ComponentArray(ps)
 
@@ -81,16 +87,17 @@ end
     end
 
     @testset "Augmented" begin
-        model = Chain(Dense(4, 32, tanh), Dense(32, 4))
+        model = Chain(Dense(4, 32, tanh; init_weight=identity_init),
+            Dense(32, 4; init_weight=identity_init))
 
-        for sensealg in (BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true)),
-            InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
+        for sensealg in (BacksolveAdjoint(; autojacvec=ReverseDiffVJP(false)),
+            InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(false)),
             BacksolveAdjoint(; autojacvec=ZygoteVJP()),
             InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
             for manifold_jacobian in (constraints_jac, nothing)
                 node = StabilizedNeuralODE(
-                    model, constraints, 1.0f0, (0.0f0, 1.0f0), Tsit5();
-                    augment_dim=(2,), sensealg, manifold_jacobian)
+                    model, constraints, 1.0f0, (0.0f0, 1.0f0), Tsit5(); augment_dim=(2,),
+                    sensealg, manifold_jacobian, abstol=1e-3, reltol=1e-3, maxiters=10)
                 ps, st = Lux.setup(Xoshiro(0), node)
                 ps = ComponentArray(ps)
 

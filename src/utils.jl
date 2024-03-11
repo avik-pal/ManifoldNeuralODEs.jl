@@ -58,9 +58,11 @@ CRC.@non_differentiable zeros_like(::Any...)
 CRC.@non_differentiable ones_like(::Any...)
 
 # Split the augmented dimension
-@inline function _split_augmented_state(X::AbstractArray{T, N}, dim::Int) where {T, N}
+@inline function _split_augmented_state(
+        X::AbstractArray{T, N}, dim::Int; copy::Val{C}=Val(false)) where {T, N, C}
     D = size(X, N - 1) - dim
     X_main = selectdim(X, N - 1, 1:D)
     X_aug = selectdim(X, N - 1, (D + 1):size(X, N - 1))
+    C && return Base.copy(X_main), Base.copy(X_aug)  # Make them contiguous
     return X_main, X_aug
 end

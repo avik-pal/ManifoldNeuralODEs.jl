@@ -49,6 +49,13 @@ abstract type AbstractManifoldNeuralODE <: AbstractExplicitContainerLayer{(:mode
 @inline _wrap_batched_array(x::AbstractArray{T, 3}) where {T} = UniformBlockDiagonalMatrix(x)
 @inline _wrap_batched_array(x::UniformBlockDiagonalMatrix) = x
 
+# TODO (upstream-patch): ReverseDiff doesn;t work with cat(...; dims=Val(...))
+# Fix https://github.com/JuliaDiff/ReverseDiff.jl/blob/c982cde5494fc166965a9d04691f390d9e3073fd/src/derivatives/arrays.jl#L105
+function Base.in(x::Int, ::Val{iter}) where {iter}
+    iter isa Int && return x == iter
+    return x in iter
+end
+
 include("neuralode.jl")
 include("relaxation.jl")
 include("hamiltonian.jl")

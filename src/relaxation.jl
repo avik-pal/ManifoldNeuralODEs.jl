@@ -16,10 +16,10 @@ function (f::StabilizedODEFunction{false, Nothing})(u, p, t)
 end
 
 function (f::StabilizedODEFunction{false})(u, p, t) # Augmented version
-    _, u_non_augment = _split_augmented_state(u, last(f.augment_dim))
+    _, u_non_augment = _split_augmented_state(u, last(f.augment_dim); copy = Val(true))
     F, g = f.Fg(u_non_augment, p, t)
     y = f.f(u, p, t)
-    y_main, y_aug = _split_augmented_state(y, last(f.augment_dim))
+    y_main, y_aug = _split_augmented_state(y, last(f.augment_dim); copy = Val(true))
     y_main′ = y_main .- reshape(f.γ .* _unwrap_batched_array(F * g), size(y_main))
     return cat(y_main′, y_aug; dims=Val(ndims(u) - 1))
 end
