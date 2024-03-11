@@ -1,4 +1,5 @@
-# Stabilized Neural ODE Implementation based off https://github.com/white-alistair/Stabilized-Neural-Differential-Equations
+# Stabilized Neural ODE Implementation based off
+# https://github.com/white-alistair/Stabilized-Neural-Differential-Equations
 # This is essentially a continuous relaxation of the original Neural ODE formulation
 @concrete struct StabilizedODEFunction{iip} <: Function
     f
@@ -6,11 +7,11 @@
     γ
 end
 
-isinplace(::StabilizedODEFunction{iip}) where {iip} = iip
+SciMLBase.isinplace(::StabilizedODEFunction{iip}) where {iip} = iip
 
 function (f::StabilizedODEFunction{false})(u, p, t)
     F, g = f.Fg(u, p, t)
-    return f.f(u, p, t) .- reshape(f.γ .* F ⊠ reshape(g, :, 1, size(u, ndims(u))), size(u))
+    return f.f(u, p, t) .- reshape(f.γ .* _unwrap_batched_array(F * g), size(u))
 end
 
 function StabilizedODEFunction(f::F, g::G, γ; kwargs...) where {F, G}
@@ -21,17 +22,14 @@ function StabilizedODEFunction(odef::ODEFunction, g::G, γ; manifold_jacobian::M
         jacobian_ad=AutoForwardDiff()) where {G, MJ}
     iip = isinplace(odef)
     @assert !iip "Support for inplace StabilizedODEFunction is not yet implemented."
-    if manifold_jacobian === nothing
-        Fg = @closure (u, p, t) -> begin
-            gᵤ = @closure (u, p) -> g(u, p, t)
-            J = batched_jacobian(jacobian_ad, gᵤ, u, p)
-            return batched_T(J) ⊠ batched_pinv(J ⊠ batched_T(J)), g(u, p, t)
+    Fg = @closure (u, p, t) -> begin
+        if manifold_jacobian === nothing  # use AD to compute this Jacobian
+            gᵤₚ = @closure (u, p) -> g(u, p, t)
+            J = batched_jacobian(jacobian_ad, gᵤₚ, u, p)
+        else
+            J = _wrap_batched_array(manifold_jacobian(u, p, t))
         end
-    else
-        Fg = @closure (u, p, t) -> begin
-            J = manifold_jacobian(u, p, t)
-            return batched_T(J) ⊠ batched_pinv(J ⊠ batched_T(J)), g(u, p, t)
-        end
+        return J' * batched_pinv(J * J'), g(u, p, t)
     end
     return StabilizedODEFunction{iip}(odef, Fg, γ)
 end
