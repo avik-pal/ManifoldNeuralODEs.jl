@@ -9,35 +9,98 @@ dynamics(u, p, t) = vcat(u[2:2, :], -u[1:1, :])
 
 constraints(u, p, t) = reshape(sum(abs2, u; dims=1) .- total_energy, 1, :)
 
-export dynamics, constraints, u0
+constraints_jac(u, p, t) = reshape(2 .* u, 1, size(u)...)
+
+export dynamics, constraints, constraints_jac, u0
 end
 
 @testitem "NeuralODE" setup=[NeuralODETestDynamics] begin
     using ComponentArrays, Lux, OrdinaryDiffEq, Random, SciMLSensitivity, Zygote
 
-    model = Chain(Dense(2, 32, tanh), Dense(32, 2))
+    @testset "Regular" begin
+        model = Chain(Dense(2, 32, tanh), Dense(32, 2))
 
-    node = NeuralODE(model, (0.0f0, 1.0f0), Tsit5();
-        sensealg=BacksolveAdjoint(; autojacvec=ReverseDiffVJP()))
-    ps, st = Lux.setup(Xoshiro(0), node)
-    ps = ComponentArray(ps)
+        for sensealg in (BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true)),
+            InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
+            BacksolveAdjoint(; autojacvec=ZygoteVJP()),
+            InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
+            node = NeuralODE(model, (0.0f0, 1.0f0), Tsit5(); sensealg=sensealg)
+            ps, st = Lux.setup(Xoshiro(0), node)
+            ps = ComponentArray(ps)
 
-    @test size(last(first(node(u0, ps, st)))) == size(u0)
-    gs = Zygote.gradient(sum ∘ first ∘ node, u0, ps, st)
-    @test gs[1] !== nothing && !iszero(gs[1])
-    @test gs[2] !== nothing && !iszero(gs[2])
+            @test size(last(first(node(u0, ps, st)))) == size(u0)
+            gs = Zygote.gradient(sum ∘ first ∘ node, u0, ps, st)
+            @test gs[1] !== nothing && !iszero(gs[1])
+            @test gs[2] !== nothing && !iszero(gs[2])
+        end
+    end
 
-    node = NeuralODE(model, (0.0f0, 1.0f0), Tsit5();
-        sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP()))
-    ps, st = Lux.setup(Xoshiro(0), node)
-    ps = ComponentArray(ps)
+    @testset "Augmented" begin
+        model = Chain(Dense(4, 32, tanh), Dense(32, 4))
 
-    @test size(last(first(node(u0, ps, st)))) == size(u0)
-    gs = Zygote.gradient(sum ∘ first ∘ node, u0, ps, st)
-    @test gs[1] !== nothing && !iszero(gs[1])
-    @test gs[2] !== nothing && !iszero(gs[2])
+        for sensealg in (BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true)),
+            InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
+            BacksolveAdjoint(; autojacvec=ZygoteVJP()),
+            InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
+            node = NeuralODE(model, (0.0f0, 1.0f0), Tsit5(); augment_dim=(2,), sensealg)
+            ps, st = Lux.setup(Xoshiro(0), node)
+            ps = ComponentArray(ps)
+
+            @test size(last(first(node(u0, ps, st)))) ==
+                  size(cat(u0, zeros(Float32, node.augment_dim..., size(u0, ndims(u0)));
+                dims=Val(ndims(u0) - 1)))
+            gs = Zygote.gradient(sum ∘ first ∘ node, u0, ps, st)
+            @test gs[1] !== nothing && !iszero(gs[1])
+            @test gs[2] !== nothing && !iszero(gs[2])
+        end
+    end
 end
 
 @testitem "Stabilized NeuralODE" setup=[NeuralODETestDynamics] begin
     using ComponentArrays, Lux, OrdinaryDiffEq, Random, SciMLSensitivity, Zygote
+
+    @testset "Regular" begin
+        model = Chain(Dense(2, 32, tanh), Dense(32, 2))
+
+        for sensealg in (BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true)),
+            InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
+            BacksolveAdjoint(; autojacvec=ZygoteVJP()),
+            InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
+            for manifold_jacobian in (constraints_jac, nothing)
+                node = StabilizedNeuralODE(model, constraints, 1.0f0, (0.0f0, 1.0f0),
+                    Tsit5(); sensealg, manifold_jacobian)
+                ps, st = Lux.setup(Xoshiro(0), node)
+                ps = ComponentArray(ps)
+
+                @test size(last(first(node(u0, ps, st)))) == size(u0)
+                gs = Zygote.gradient(sum ∘ first ∘ node, u0, ps, st)
+                @test gs[1] !== nothing && !iszero(gs[1])
+                @test gs[2] !== nothing && !iszero(gs[2])
+            end
+        end
+    end
+
+    @testset "Augmented" begin
+        model = Chain(Dense(4, 32, tanh), Dense(32, 4))
+
+        for sensealg in (BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true)),
+            InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
+            BacksolveAdjoint(; autojacvec=ZygoteVJP()),
+            InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
+            for manifold_jacobian in (constraints_jac, nothing)
+                node = StabilizedNeuralODE(
+                    model, constraints, 1.0f0, (0.0f0, 1.0f0), Tsit5();
+                    augment_dim=(2,), sensealg, manifold_jacobian)
+                ps, st = Lux.setup(Xoshiro(0), node)
+                ps = ComponentArray(ps)
+
+                @test size(last(first(node(u0, ps, st)))) ==
+                      size(cat(u0, zeros(Float32, node.augment_dim..., size(u0, ndims(u0)));
+                    dims=Val(ndims(u0) - 1)))
+                gs = Zygote.gradient(sum ∘ first ∘ node, u0, ps, st)
+                @test gs[1] !== nothing && !iszero(gs[1])
+                @test gs[2] !== nothing && !iszero(gs[2])
+            end
+        end
+    end
 end

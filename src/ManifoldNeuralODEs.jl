@@ -3,13 +3,14 @@ module ManifoldNeuralODEs
 import PrecompileTools: @recompile_invalidations
 
 @recompile_invalidations begin
-    # import ADTypes: AutoForwardDiff, AutoZygote, AutoPolyesterForwardDiff
+    import ADTypes: AutoFiniteDiff, AutoForwardDiff # , AutoZygote, AutoPolyesterForwardDiff
     # import ArrayInterface: parameterless_type, can_setindex, aos_to_soa
     import BatchedRoutines: BatchedRoutines, UniformBlockDiagonalMatrix, batched_jacobian,
                             batched_mul, batched_pinv
     # import BlockDiagonals: BlockDiagonal
     # import CommonSolve: solve!, solve, init
     using ConcreteStructs: @concrete
+    using ChainRulesCore: ChainRulesCore
     # import ChainRulesCore: HasReverseMode, NoTangent, RuleConfig, rrule, rrule_via_ad,
     #                        ProjectTo
     # import DiffEqBase: _concrete_solve_adjoint, _get_tolerance, DiffEqBase
@@ -38,6 +39,8 @@ import PrecompileTools: @recompile_invalidations
     # import Zygote
 end
 
+const CRC = ChainRulesCore
+
 abstract type AbstractManifoldNeuralODE <: AbstractExplicitContainerLayer{(:model,)} end
 
 @inline _unwrap_batched_array(x::AbstractArray) = x
@@ -48,8 +51,9 @@ abstract type AbstractManifoldNeuralODE <: AbstractExplicitContainerLayer{(:mode
 
 include("neuralode.jl")
 include("relaxation.jl")
+include("hamiltonian.jl")
 # include("projection.jl")
-# include("utils.jl")
+include("utils.jl")
 # include("parameter_handling.jl")
 # include("simple_newton_projector.jl")
 # include("adjoint.jl")
