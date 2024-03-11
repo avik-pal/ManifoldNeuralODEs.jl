@@ -221,7 +221,7 @@ mnode = ManifoldProjectedNeuralODE(
     model, g, prob.tspan, VCAB3(); abstol=1e-3, reltol=1e-3, saveat=sol_true.t,
     sensealg=BacksolveAdjoint(; autojacvec=ReverseDiffVJP()),
     manifold_jacobian=g_jac, jacobian_ad=AutoForwardDiff(; chunksize=2),
-    callback_kwargs=(; sensealg=ImplicitFunctionAdjoint()), verbose = false)
+    callback_kwargs=(; sensealg=ImplicitFunctionAdjoint()), verbose=false)
 ps_mnode, st_mnode = Lux.setup(Xoshiro(0), mnode)
 ps_mnode = ComponentArray(ps_mnode)
 

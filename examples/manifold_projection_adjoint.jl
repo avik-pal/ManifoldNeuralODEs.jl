@@ -20,8 +20,8 @@ sol_true = solve(prob, Vern9(); callback=cb, saveat=0.1)
 p_init = vcat([3.0f0], zeros(Float32, 100))
 
 loss_function = @closure (p) -> begin
-    cb = BatchedManifoldProjection(g; save=false, abstol=1e-6, reltol=1e-3,
-        sensealg=ImplicitForwardSensitivity())
+    cb = BatchedManifoldProjection(
+        g; save=false, abstol=1e-6, reltol=1e-3, sensealg=ImplicitForwardSensitivity())
     prob = ODEProblem(f, u0, (0.0f0, 10.0f0), p)
     sensealg = BacksolveAdjoint(; autojacvec=ReverseDiffVJP())
     sol = solve(prob, Vern9(); callback=cb, save_everystep=false,
