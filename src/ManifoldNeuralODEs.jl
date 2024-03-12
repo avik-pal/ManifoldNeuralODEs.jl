@@ -3,10 +3,10 @@ module ManifoldNeuralODEs
 import PrecompileTools: @recompile_invalidations
 
 @recompile_invalidations begin
-    import ADTypes: AutoFiniteDiff, AutoForwardDiff # , AutoZygote, AutoPolyesterForwardDiff
+    import ADTypes: AutoFiniteDiff, AutoForwardDiff, AutoZygote # , AutoPolyesterForwardDiff
     # import ArrayInterface: parameterless_type, can_setindex, aos_to_soa
-    import BatchedRoutines: BatchedRoutines, UniformBlockDiagonalMatrix, batched_jacobian,
-                            batched_mul, batched_pinv
+    import BatchedRoutines: BatchedRoutines, UniformBlockDiagonalMatrix, batched_gradient,
+                            batched_jacobian, batched_mul, batched_pinv
     # import BlockDiagonals: BlockDiagonal
     # import CommonSolve: solve!, solve, init
     using ConcreteStructs: @concrete
@@ -68,6 +68,7 @@ include("utils.jl")
 
 export NeuralODE
 export StabilizedODEFunction, StabilizedNeuralODE
+export HamiltonianNN, NeuralHamiltonianODE
 # export BatchedManifoldProjection, ManifoldProjectedNeuralODE
 # export ImplicitForwardSensitivity, ImplicitFunctionAdjoint
 # export SimpleNewtonRaphsonProjector
