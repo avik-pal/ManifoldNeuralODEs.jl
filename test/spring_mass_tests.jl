@@ -13,7 +13,7 @@ data = vcat(q_t, p_t)
 target = vcat(dqdt, dpdt)
 
 B = 256
-NEPOCHS = 100
+NEPOCHS = 1000
 
 dataloader = ncycle(
     ((selectdim(data, 2, ((i - 1) * B + 1):(min(i * B, size(data, 2)))),
@@ -34,17 +34,17 @@ end
         ps, st = Lux.setup(Xoshiro(0), hnn)
         ps = ComponentArray(ps)
 
-        opt = Adam(1.0f-3)
+        opt = Adam(1.0e-2)
 
         loss_function = @closure (ps, data, target) -> begin
             pred, st_ = hnn(data, ps, st)
             return sum(abs2, pred .- target) / length(pred), pred
         end
 
-        i = 1
+        i = Ref(1)
         callback = @closure (ps, loss, pred) -> begin
-            i % 100 == 1 && println("Iteration: $(i) |  HamiltonianNN Loss: $(loss)")
-            i += 1
+            i[] % 1000 == 1 && println("Iteration: $(i[]) |  HamiltonianNN Loss: $(loss)")
+            i[] += 1
             return false
         end
 
@@ -53,9 +53,10 @@ end
         opt_prob = OptimizationProblem(opt_func, ps)
 
         time_start = time()
-        res = solve(opt_prob, opt, dataloader; callback)
-        total_time = time() - time_start
+        res = solve(opt_prob, opt, dataloader; callback, maxtime=100)
+        total_time[] = time() - time_start
 
-        @info "HamiltonianNN with $(gradient_ad) took $(total_time) seconds."
+        @info "HamiltonianNN with $(gradient_ad) took $(total_time[]/i[]) seconds per \
+               iteration."
     end
 end

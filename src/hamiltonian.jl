@@ -8,7 +8,7 @@ end
 function (hnn::HamiltonianNN)(x, ps, st)
     model = StatefulLuxLayer(hnn.model, nothing, st)
     ℋ = batched_gradient(hnn.gradient_ad, sum ∘ model, x, ps)
-    dq, dp = _split_augmented_state(ℋ, size(ℋ, ndims(ℋ) - 1))
+    dp, dq = _split_augmented_state(ℋ, size(ℋ, ndims(ℋ) - 1) ÷ 2)
     return cat(dq, -dp; dims=Val(ndims(x) - 1)), model.st
 end
 
