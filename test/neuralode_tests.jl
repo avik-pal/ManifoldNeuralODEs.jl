@@ -112,7 +112,7 @@ end
     end
 end
 
-@testset "Hamiltonian Neural Networks" begin
+@testset "Hamiltonian Neural Networks" setup=[NeuralODETestDynamics] begin
     using ADTypes, ComponentArrays, Lux, ForwardDiff, OrdinaryDiffEq, Random,
           SciMLSensitivity, Zygote
 

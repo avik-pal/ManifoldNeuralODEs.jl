@@ -3,40 +3,17 @@ module ManifoldNeuralODEs
 import PrecompileTools: @recompile_invalidations
 
 @recompile_invalidations begin
-    import ADTypes: AutoFiniteDiff, AutoForwardDiff, AutoZygote # , AutoPolyesterForwardDiff
-    # import ArrayInterface: parameterless_type, can_setindex, aos_to_soa
+    import ADTypes: AutoFiniteDiff, AutoForwardDiff, AutoZygote
     import BatchedRoutines: BatchedRoutines, UniformBlockDiagonalMatrix, batched_gradient,
                             batched_jacobian, batched_mul, batched_pinv
-    # import BlockDiagonals: BlockDiagonal
-    # import CommonSolve: solve!, solve, init
     using ConcreteStructs: @concrete
     using ChainRulesCore: ChainRulesCore
-    # import ChainRulesCore: HasReverseMode, NoTangent, RuleConfig, rrule, rrule_via_ad,
-    #                        ProjectTo
-    # import DiffEqBase: _concrete_solve_adjoint, _get_tolerance, DiffEqBase
     # import DiffEqCallbacks: DiscreteCallback
     using FastClosures: @closure
     using ForwardDiff: ForwardDiff
-    # import Functors: fmap
-    # import LinearAlgebra: Symmetric, pinv, cholesky!, lu!, issuccess, ldiv!, axpy!
-    # import LinearSolve
     using Lux: Lux, AbstractExplicitContainerLayer, _eachslice, StatefulLuxLayer
-    # import NNlib: batched_transpose, batched_mul
-    # import NonlinearSolve: GaussNewton, TrustRegion, LevenbergMarquardt, NewtonRaphson
-    # import PolyesterForwardDiff
-    # import ReverseDiff
     using SciMLBase: SciMLBase, NonlinearFunction, NonlinearProblem, ODEFunction,
                      ODEProblem, ReturnCode, isinplace, solve
-    # import SciMLBase: AbstractAdjointSensitivityAlgorithm,
-    #                   NonlinearLeastSquaresProblem,
-    #                   UJacobianWrapper, isinplace, successful_retcode,
-    #                   terminate!, u_modified!, reinit!, remake, TrackerOriginator,
-    #                   ReverseDiffOriginator, ChainRulesOriginator, ADOriginator, SciMLBase,
-    #                   ReturnCode
-    # import SciMLSensitivity
-    # import SimpleNonlinearSolve: AbstractSimpleNonlinearSolveAlgorithm, SimpleGaussNewton,
-    #                              SimpleNewtonRaphson, SimpleNonlinearSolve
-    # import Zygote
 end
 
 const CRC = ChainRulesCore
