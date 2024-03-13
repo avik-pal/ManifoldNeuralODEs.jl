@@ -13,6 +13,8 @@ Solve Neural ODEs on arbitrary manifolds in Julia. Implemented Techniques includ
 1. [Stabilized Neural ODEs](https://openreview.net/forum?id=zO2dAQfvH): This effectively
    does a continuous Relaxation of the ODE dynamics. This is very simple to work with but
    incurs heavy runtime costs.
+2. [Hamiltonian Neural Networks](https://arxiv.org/abs/1906.01563): This implementation is
+   significantly faster than the one in DiffEqFlux.jl since it uses nested AD correctly.
 
 Overall Improvements that need to be ported to upstream:
 
@@ -21,5 +23,3 @@ Overall Improvements that need to be ported to upstream:
 - [ ] ImplicitFunctionAdjoint: Rewrite the SteadyStateAdjoint to use the ImplicitFunction
       approach. This way several adjoints can just fallback to the same code with different
       options.
-- [ ] Batched Jacobians and in general Jacobian Utilities: These can go to BatchedArrays.jl
-- [ ] ReverseDiff and Tracker support for SimpleNonlinearSolve

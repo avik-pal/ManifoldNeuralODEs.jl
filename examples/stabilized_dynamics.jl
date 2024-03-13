@@ -13,11 +13,12 @@ g(u, p, t) = reshape(u[1, :] .^ 2 .+ u[2, :] .^ 2 .- 2, 1, :)
 
 g_jac(u, p, t) = reshape(2 .* u, 1, size(u)...)
 
-cb = BatchedManifoldProjection(g; save=false, abstol=1e-6, reltol=1e-3)
-prob = ODEProblem(f, u0, (0.0f0, 5.0f0))
-sol_true = solve(prob, VCAB3(); callback=cb, saveat=0.01)
+cb = SingleFactorizeManifoldProjection(g; save=false, abstol=1e-6, reltol=1e-3)
 
-sol_true_2 = solve(remake(prob; tspan=(0.0f0, 50.0f0)), VCAB3(); callback=cb)
+prob = ODEProblem(f, u0, (0.0f0, 5.0f0))
+sol_true = solve(prob, Vern7(); callback=cb, saveat=0.01)
+
+sol_true_2 = solve(remake(prob; tspan=(0.0f0, 50.0f0)), Vern7(); callback=cb)
 
 plot(sol_true_2)
 
@@ -67,7 +68,7 @@ model = Chain(
 
 # Vanilla Neural ODE
 node = NeuralODE(model, prob.tspan, Tsit5(); abstol=1e-6, reltol=1e-3, saveat=sol_true.t,
-    sensealg=BacksolveAdjoint(; autojacvec=ReverseDiffVJP()))
+    sensealg=BacksolveAdjoint(; autojacvec=ZygoteVJP()))
 ps_node, st_node = Lux.setup(Xoshiro(0), node)
 ps_node = ComponentArray(ps_node)
 
@@ -104,7 +105,7 @@ begin
 end
 
 node_test_final = NeuralODE(model, (0.0f0, 100.0f0), Tsit5(); abstol=1e-6, reltol=1e-3,
-    sensealg=BacksolveAdjoint(; autojacvec=ReverseDiffVJP()))
+    sensealg=BacksolveAdjoint(; autojacvec=ZygoteVJP()))
 
 node_final_ps = res2.u
 
@@ -152,7 +153,7 @@ begin
 end
 
 node_test_final2 = NeuralODE(model, (0.0f0, 100.0f0), Tsit5(); abstol=1e-6, reltol=1e-3,
-    sensealg=BacksolveAdjoint(; autojacvec=ReverseDiffVJP()))
+    sensealg=BacksolveAdjoint(; autojacvec=ZygoteVJP()))
 
 node_final_ps2 = res2.u
 
@@ -164,7 +165,7 @@ save("simple_neuralode_soft_penalty.svg", fig)
 
 # Use a stabilization term
 snode = StabilizedNeuralODE(model, g, 1.0f0, prob.tspan, Tsit5(); abstol=1e-6, reltol=1e-3,
-    saveat=sol_true.t, sensealg=BacksolveAdjoint(; autojacvec=ReverseDiffVJP()),
+    saveat=sol_true.t, sensealg=BacksolveAdjoint(; autojacvec=ZygoteVJP()),
     manifold_jacobian=g_jac, jacobian_ad=AutoForwardDiff(; chunksize=2))
 ps_snode, st_snode = Lux.setup(Xoshiro(0), snode)
 ps_snode = ComponentArray(ps_snode)
@@ -219,9 +220,8 @@ save("stabilized_neuralode.svg", fig)
 # Use manifold projection using nonlinear solvers
 mnode = ManifoldProjectedNeuralODE(
     model, g, prob.tspan, VCAB3(); abstol=1e-3, reltol=1e-3, saveat=sol_true.t,
-    sensealg=BacksolveAdjoint(; autojacvec=ReverseDiffVJP()),
-    manifold_jacobian=g_jac, jacobian_ad=AutoForwardDiff(; chunksize=2),
-    callback_kwargs=(; sensealg=ImplicitFunctionAdjoint()), verbose=false)
+    sensealg = BacksolveAdjoint(; autojacvec=ZygoteVJP()),
+    manifold_jacobian=g_jac, verbose=false)
 ps_mnode, st_mnode = Lux.setup(Xoshiro(0), mnode)
 ps_mnode = ComponentArray(ps_mnode)
 

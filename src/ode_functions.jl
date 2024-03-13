@@ -44,35 +44,15 @@ function StabilizedODEFunction(odef::ODEFunction, g::G, γ; manifold_jacobian::M
     return StabilizedODEFunction{iip}(odef, Fg, γ, augment_dim)
 end
 
-@concrete struct StabilizedNeuralODE{G} <: AbstractManifoldNeuralODE
+# Hamiltonian Function
+@kwdef @concrete struct HamiltonianNN <: AbstractExplicitContainerLayer{(:model,)}
     model
-    g::G
-    γ
-    tspan
-    jacobian_ad
-    manifold_jacobian
-    augment_dim
-    args
-    kwargs
+    gradient_ad = AutoZygote()
 end
 
-function StabilizedNeuralODE(model, g::G, γ, tspan, args...; augment_dim=nothing,
-        jacobian_ad=AutoForwardDiff(), manifold_jacobian=nothing, kwargs...) where {G}
-    return StabilizedNeuralODE(
-        model, g, γ, tspan, jacobian_ad, manifold_jacobian, augment_dim, args, kwargs)
-end
-
-function (node::StabilizedNeuralODE{G})(x::AbstractArray{T, N}, ps, st) where {G, T, N}
-    model = StatefulLuxLayer(node.model, nothing, st)
-
-    dudt(u, p, t) = model(u, p)
-
-    u0 = node.augment_dim === nothing ? x :
-         cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
-
-    ff = StabilizedODEFunction(ODEFunction{false}(dudt), node.g, node.γ; node.augment_dim,
-        node.manifold_jacobian, node.jacobian_ad)
-    prob = ODEProblem(ff, u0, node.tspan, ps; node.kwargs...)
-
-    return solve(prob, node.args...; node.kwargs...), model.st
+function (hnn::HamiltonianNN)(x, ps, st)
+    model = StatefulLuxLayer(hnn.model, nothing, st)
+    ℋ = batched_gradient(hnn.gradient_ad, sum ∘ model, x, ps)
+    dp, dq = _split_augmented_state(ℋ, size(ℋ, ndims(ℋ) - 1) ÷ 2)
+    return cat(dq, -dp; dims=Val(ndims(x) - 1)), model.st
 end

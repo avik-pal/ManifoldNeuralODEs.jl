@@ -13,7 +13,7 @@ data = vcat(q_t, p_t)
 target = vcat(dqdt, dpdt)
 
 B = 256
-NEPOCHS = 1000
+NEPOCHS = 100
 
 dataloader = ncycle(
     ((selectdim(data, 2, ((i - 1) * B + 1):(min(i * B, size(data, 2)))),

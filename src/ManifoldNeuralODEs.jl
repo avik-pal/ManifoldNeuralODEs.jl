@@ -7,18 +7,23 @@ import PrecompileTools: @recompile_invalidations
     import BatchedRoutines: BatchedRoutines, UniformBlockDiagonalMatrix, batched_gradient,
                             batched_jacobian, batched_mul, batched_pinv
     using ConcreteStructs: @concrete
-    using ChainRulesCore: ChainRulesCore
-    # import DiffEqCallbacks: DiscreteCallback
+    using ChainRulesCore: ChainRulesCore, NoTangent
+    using DiffEqBase: DiffEqBase
     using FastClosures: @closure
     using ForwardDiff: ForwardDiff
-    using Lux: Lux, AbstractExplicitContainerLayer, _eachslice, StatefulLuxLayer
-    using SciMLBase: SciMLBase, NonlinearFunction, NonlinearProblem, ODEFunction,
-                     ODEProblem, ReturnCode, isinplace, solve
+    using LinearAlgebra: LinearAlgebra, axpy!, cholesky!, ldiv!
+    using Lux: Lux, AbstractExplicitContainerLayer, StatefulLuxLayer
+    using SciMLBase: SciMLBase, AbstractAdjointSensitivityAlgorithm, DiscreteCallback,
+                     NonlinearFunction, NonlinearProblem, ODEFunction, ODEProblem,
+                     ReturnCode, isinplace, solve
+    using SciMLSensitivity: SciMLSensitivity, BacksolveAdjoint, GaussAdjoint,
+                            InterpolatingAdjoint, QuadratureAdjoint, ZygoteVJP
 end
 
 const CRC = ChainRulesCore
 
-abstract type AbstractManifoldNeuralODE <: AbstractExplicitContainerLayer{(:model,)} end
+abstract type AbstractNeuralODE <: AbstractExplicitContainerLayer{(:model,)} end
+abstract type AbstractManifoldNeuralODE <: AbstractNeuralODE end
 
 @inline _unwrap_batched_array(x::AbstractArray) = x
 @inline _unwrap_batched_array(x::UniformBlockDiagonalMatrix) = x.data
@@ -26,7 +31,7 @@ abstract type AbstractManifoldNeuralODE <: AbstractExplicitContainerLayer{(:mode
 @inline _wrap_batched_array(x::AbstractArray{T, 3}) where {T} = UniformBlockDiagonalMatrix(x)
 @inline _wrap_batched_array(x::UniformBlockDiagonalMatrix) = x
 
-# TODO (upstream-patch): ReverseDiff doesn;t work with cat(...; dims=Val(...))
+# TODO (upstream-patch): ReverseDiff doesn't work with cat(...; dims=Val(...))
 # Fix https://github.com/JuliaDiff/ReverseDiff.jl/blob/c982cde5494fc166965a9d04691f390d9e3073fd/src/derivatives/arrays.jl#L105
 function Base.in(x::Int, ::Val{iter}) where {iter}
     iter isa Int && return x == iter
@@ -34,20 +39,15 @@ function Base.in(x::Int, ::Val{iter}) where {iter}
 end
 
 include("neuralode.jl")
-include("relaxation.jl")
-include("hamiltonian.jl")
-# include("projection.jl")
+include("ode_functions.jl")
+include("projection_algs.jl")
 include("utils.jl")
-# include("parameter_handling.jl")
-# include("simple_newton_projector.jl")
-# include("adjoint.jl")
-# include("implicit_function.jl")
+include("sensitivity.jl")
 
 export NeuralODE
 export StabilizedODEFunction, StabilizedNeuralODE
 export HamiltonianNN, NeuralHamiltonianODE
-# export BatchedManifoldProjection, ManifoldProjectedNeuralODE
-# export ImplicitForwardSensitivity, ImplicitFunctionAdjoint
-# export SimpleNewtonRaphsonProjector
+export SingleFactorizeManifoldProjection, ManifoldGradientFreeAdjoint
+export ManifoldProjectedNeuralODE
 
 end
