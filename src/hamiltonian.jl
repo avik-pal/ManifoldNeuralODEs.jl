@@ -13,7 +13,7 @@ function (hnn::HamiltonianNN)(x, ps, st)
 end
 
 function NeuralHamiltonianODE(model, tspan, args...; gradient_ad = AutoZygote(),
-        augment_dim=nothing, kwargs...)
+        kwargs...)
     model isa HamiltonianNN || (model = HamiltonianNN(model, gradient_ad))
-    return NeuralODE(model, tspan, augment_dim, args, kwargs)
+    return NeuralODE(model, tspan, args...; kwargs...)
 end
