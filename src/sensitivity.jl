@@ -13,10 +13,6 @@ function SciMLSensitivity.setvjp(alg::ManifoldGradientFreeAdjoint, vjp)
     return ManifoldGradientFreeAdjoint(SciMLSensitivity.setvjp(alg.sensealg, vjp))
 end
 
-# function SciMLSensitivity._adjoint_sensitivities(
-#         sol, sensealg::ManifoldGradientFreeAdjoint, alg; kwargs...)
-#     end
-
 # No Tracking for No Parameter Manifolds
 function SciMLSensitivity.TrackedAffect(
         t::Number, u, p, affect!::AbstractManifoldProjectionAlgorithm{true}, correction)
@@ -62,7 +58,7 @@ function DiffEqBase._concrete_solve_adjoint(
     # Capture the callback_adj for the reverse pass and remove both callbacks
     kwargs_adj = NamedTuple{Base.diff_names(
         Base._nt_names(values(kwargs)), (:callback_adj, :callback, :sensealg))}(values(kwargs))
-    
+
     isq = sensealg isa QuadratureAdjoint
     if sensealg isa BacksolveAdjoint
         sol = solve(_prob, alg, args...; save_noise=true, save_start=save_start,
@@ -156,20 +152,23 @@ function DiffEqBase._concrete_solve_adjoint(
                         vx = vec(x)
                         _out[_save_idxs] .= vx[_save_idxs]
                     elseif _save_idxs isa Colon
-                        vec(_out) .= vec(adapt(outtype, x))
+                        vec(_out) .= vec(SciMLSensitivity.adapt(outtype, x))
                     else
-                        vec(@view(_out[_save_idxs])) .= adapt(outtype, vec(x)[_save_idxs])
+                        vec(@view(_out[_save_idxs])) .= SciMLSensitivity.adapt(
+                            outtype, vec(x)[_save_idxs])
                     end
                 else
                     Δ isa NoTangent && return
                     if _save_idxs isa Number
                         x = vec(Δ)
-                        _out[_save_idxs] .= adapt(outtype, @view(x[_save_idxs]))
+                        _out[_save_idxs] .= SciMLSensitivity.adapt(
+                            outtype, @view(x[_save_idxs]))
                     elseif _save_idxs isa Colon
-                        vec(_out) .= vec(adapt(outtype, Δ))
+                        vec(_out) .= vec(SciMLSensitivity.adapt(outtype, Δ))
                     else
                         x = vec(Δ)
-                        vec(@view(_out[_save_idxs])) .= adapt(outtype, @view(x[_save_idxs]))
+                        vec(@view(_out[_save_idxs])) .= SciMLSensitivity.adapt(
+                            outtype, @view(x[_save_idxs]))
                     end
                 end
             else
@@ -188,14 +187,14 @@ function DiffEqBase._concrete_solve_adjoint(
                     end
                 else
                     if _save_idxs isa Number
-                        _out[_save_idxs] = adapt(outtype,
+                        _out[_save_idxs] = SciMLSensitivity.adapt(outtype,
                             reshape(Δ, prod(size(Δ)[1:(end - 1)]), size(Δ)[end])[
                                 _save_idxs, i])
                     elseif _save_idxs isa Colon
-                        vec(_out) .= vec(adapt(outtype,
+                        vec(_out) .= vec(SciMLSensitivity.adapt(outtype,
                             reshape(Δ, prod(size(Δ)[1:(end - 1)]), size(Δ)[end])[:, i]))
                     else
-                        vec(@view(_out[_save_idxs])) .= vec(adapt(outtype,
+                        vec(@view(_out[_save_idxs])) .= vec(SciMLSensitivity.adapt(outtype,
                             reshape(Δ, prod(size(Δ)[1:(end - 1)]), size(Δ)[end])[:, i]))
                     end
                 end

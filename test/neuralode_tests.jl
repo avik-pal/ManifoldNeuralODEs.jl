@@ -120,11 +120,10 @@ end
         model = Chain(Dense(2, 32, tanh; init_weight=identity_init),
             Dense(32, 1; init_weight=identity_init))
 
-        for sensealg in (
-                # BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true)),
-                # InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
-                BacksolveAdjoint(; autojacvec=ZygoteVJP()), InterpolatingAdjoint(;
-                    autojacvec=ZygoteVJP())),
+        for sensealg in (BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true)),
+                InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
+                BacksolveAdjoint(; autojacvec=ZygoteVJP()),
+                InterpolatingAdjoint(; autojacvec=ZygoteVJP())),
             gradient_ad in (AutoZygote(), AutoForwardDiff())
 
             node = NeuralHamiltonianODE(model, (0.0f0, 1.0f0), Tsit5(); gradient_ad,
@@ -143,15 +142,64 @@ end
         model = Chain(Dense(4, 32, tanh; init_weight=identity_init),
             Dense(32, 1; init_weight=identity_init))
 
-        for sensealg in (
-                # BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true)),
-                # InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
-                BacksolveAdjoint(; autojacvec=ZygoteVJP()), InterpolatingAdjoint(;
-                    autojacvec=ZygoteVJP())),
+        for sensealg in (BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true)),
+                InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
+                BacksolveAdjoint(; autojacvec=ZygoteVJP()),
+                InterpolatingAdjoint(; autojacvec=ZygoteVJP())),
             gradient_ad in (AutoZygote(), AutoForwardDiff())
 
             node = NeuralHamiltonianODE(model, (0.0f0, 1.0f0), Tsit5(); augment_dim=(2,),
                 gradient_ad, sensealg, abstol=1e-3, reltol=1e-3)
+            ps, st = Lux.setup(Xoshiro(0), node)
+            ps = ComponentArray(ps)
+
+            @test size(last(first(node(u0, ps, st)))) ==
+                  size(cat(u0, zeros(Float32, node.augment_dim..., size(u0, ndims(u0)));
+                dims=Val(ndims(u0) - 1)))
+            gs = Zygote.gradient(sum ∘ first ∘ node, u0, ps, st)
+            @test gs[1] !== nothing && !iszero(gs[1])
+            @test gs[2] !== nothing && !iszero(gs[2])
+        end
+    end
+end
+
+@testset "Manifold Projected Neural ODEs" setup=[NeuralODETestDynamics] begin
+    using ADTypes, ComponentArrays, Lux, ForwardDiff, OrdinaryDiffEq, Random,
+          SciMLSensitivity, Zygote
+
+    @testset "Regular" begin
+        model = Chain(Dense(2, 32, tanh; init_weight=identity_init),
+            Dense(32, 2; init_weight=identity_init))
+
+        for sensealg in (BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true)),
+                InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
+                BacksolveAdjoint(; autojacvec=ZygoteVJP()),
+                InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
+
+            node = ManifoldProjectedNeuralODE(model, constraints, (0.0f0, 1.0f0), Tsit5();
+                jacobian_ad = AutoForwardDiff(), sensealg, abstol=1e-3, reltol=1e-3)
+            ps, st = Lux.setup(Xoshiro(0), node)
+            ps = ComponentArray(ps)
+
+            @test size(last(first(node(u0, ps, st)))) == size(u0)
+            gs = Zygote.gradient(sum ∘ first ∘ node, u0, ps, st)
+            @test gs[1] !== nothing && !iszero(gs[1])
+            @test gs[2] !== nothing && !iszero(gs[2])
+        end
+    end
+
+    @testset "Augmented" begin
+        model = Chain(Dense(4, 32, tanh; init_weight=identity_init),
+            Dense(32, 4; init_weight=identity_init))
+
+        for sensealg in (BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true)),
+                InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
+                BacksolveAdjoint(; autojacvec=ZygoteVJP()),
+                InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
+
+            node = ManifoldProjectedNeuralODE(
+                model, constraints, (0.0f0, 1.0f0), Tsit5(); augment_dim=(2,),
+                jacobian_ad = AutoForwardDiff(), sensealg, abstol=1e-3, reltol=1e-3)
             ps, st = Lux.setup(Xoshiro(0), node)
             ps = ComponentArray(ps)
 
