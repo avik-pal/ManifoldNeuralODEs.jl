@@ -18,6 +18,8 @@ import PrecompileTools: @recompile_invalidations
                      ReturnCode, isinplace, solve
     using SciMLSensitivity: SciMLSensitivity, BacksolveAdjoint, GaussAdjoint,
                             InterpolatingAdjoint, QuadratureAdjoint, ZygoteVJP
+    using Statistics: mean
+    using Setfield: @set, @set!
 end
 
 const CRC = ChainRulesCore
@@ -38,11 +40,20 @@ function Base.in(x::Int, ::Val{iter}) where {iter}
     return x in iter
 end
 
+# TODO (upstream-patch): Chain Rules doesn't have an rrule for stack
+function CRC.rrule(::typeof(stack), xs::Tuple; dims=length(axes(last(xs))))
+    y = stack(xs; dims)
+    proj = CRC.ProjectTo(xs)
+    ∇stack(Δ) = NoTangent(), proj(eachslice(Δ; dims=dims))
+    return y, ∇stack
+end
+
 include("neuralode.jl")
 include("ode_functions.jl")
 include("projection_algs.jl")
 include("utils.jl")
 include("sensitivity.jl")
+include("multiple_shooting.jl")
 
 export NeuralODE
 export StabilizedODEFunction, StabilizedNeuralODE

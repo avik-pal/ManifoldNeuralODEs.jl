@@ -59,7 +59,9 @@ function (node::StabilizedNeuralODE{G})(x::AbstractArray{T, N}, ps, st) where {G
     u0 = node.augment_dim === nothing ? x :
          cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
 
-    ff = StabilizedODEFunction(ODEFunction{false}(dudt), node.g, node.γ; node.augment_dim,
+    g = @closure (u, p, t) -> node.g(u, p, t) .- node.g(x, p, t)
+
+    ff = StabilizedODEFunction(ODEFunction{false}(dudt), g, node.γ; node.augment_dim,
         node.manifold_jacobian, node.jacobian_ad)
     prob = ODEProblem(ff, u0, node.tspan, ps; node.kwargs...)
 
@@ -67,13 +69,44 @@ function (node::StabilizedNeuralODE{G})(x::AbstractArray{T, N}, ps, st) where {G
 end
 
 # Manifold Projected Neural ODE
+@concrete struct ManifoldProjectedNeuralODE{G, C} <: AbstractManifoldNeuralODE
+    model
+    g::G
+    tspan
+    augment_dim
+    callback_fn::C
+    args
+    kwargs
+end
+
 function ManifoldProjectedNeuralODE(model, g::G, tspan, args...;
         projection_alg::Type{PAlg}=SingleFactorizeManifoldProjection,
-        jacobian_ad=AutoForwardDiff(), manifold_jacobian=nothing, projection_kwargs=(;),
-        callback=nothing, sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()),
-        kwargs...) where {G, PAlg}
-    cb_proj = PAlg(g; jacobian_ad, manifold_jacobian, save = false, projection_kwargs...)
-    cb = callback === nothing ? cb_proj : SciMLBase.CallbackSet(callback, cb_proj)
-    sensealg = ManifoldGradientFreeAdjoint(sensealg)
-    return NeuralODE(model, tspan, args...; callback=cb, sensealg, kwargs...)
+        jacobian_ad=AutoForwardDiff(), manifold_jacobian=nothing,
+        projection_kwargs=(;), callback=nothing,
+        sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()),
+        augment_dim=nothing, kwargs...) where {G, PAlg}
+    cb_proj = @closure g -> PAlg(
+        g; jacobian_ad, manifold_jacobian, save=false, projection_kwargs...)
+    cb_fn = callback === nothing ? cb_proj :
+            @closure g -> SciMLBase.CallbackSet(callback, cb_proj(g))
+    return ManifoldProjectedNeuralODE(model, g, tspan, augment_dim, cb_fn, args,
+        merge(NamedTuple(kwargs), (; sensealg=ManifoldGradientFreeAdjoint(sensealg))))
+end
+
+function (node::ManifoldProjectedNeuralODE{G, C})(
+        x::AbstractArray{T, N}, ps, st) where {C, G, T, N}
+    model = StatefulLuxLayer(node.model, nothing, st)
+
+    dudt(u, p, t) = model(u, p)
+
+    ff = ODEFunction{false}(dudt)
+
+    u0 = node.augment_dim === nothing ? x :
+         cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
+
+    g = @closure (u, p, t) -> node.g(u, p, t) .- node.g(x, p, t)
+
+    prob = ODEProblem(ff, u0, node.tspan, ps; callback=node.callback_fn(g), node.kwargs...)
+
+    return solve(prob, node.args...; node.kwargs...), model.st
 end
