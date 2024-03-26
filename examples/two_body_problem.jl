@@ -56,7 +56,7 @@ target_points = map(Base.Fix1(broadcast, Float32), sol_train_high_accuracy(tstep
 # Plotting
 function plot_trajectories(pred_traj, title; N=1, tsteps=tsteps, true_trajectory=nothing)
     fig = Figure(; size=(516 * (2 - (true_trajectory === nothing)), 516))
-    ax = Axis(fig[1, 1]; xlabel="x", ylabel="y")
+    ax = CairoMakie.Axis(fig[1, 1]; xlabel="x", ylabel="y")
     pred_traj = Array(pred_traj(tsteps))
     for i in 1:min(N, size(pred_traj, 2))
         lines!(ax, pred_traj[1, i, :], pred_traj[2, i, :]; colormap=:seaborn_bright)
@@ -64,7 +64,7 @@ function plot_trajectories(pred_traj, title; N=1, tsteps=tsteps, true_trajectory
 
     if true_trajectory !== nothing
         ax.title = "Predicted Trajectory"
-        ax = Axis(fig[1, 2]; xlabel="x", ylabel="y")
+        ax = CairoMakie.Axis(fig[1, 2]; xlabel="x", ylabel="y")
         true_trajectory = Array(true_trajectory(tsteps))
         for i in 1:min(N, size(true_trajectory, 2))
             lines!(ax, true_trajectory[1, i, :],

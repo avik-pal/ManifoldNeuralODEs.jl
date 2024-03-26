@@ -1,8 +1,17 @@
-using ADTypes, CairoMakie, OrdinaryDiffEq, LinearAlgebra, ManifoldNeuralODEs,
-      NonlinearSolve, SciMLSensitivity, Lux, Random, Optimisers, Zygote, Test,
-      ComponentArrays, FastClosures, ForwardDiff, FiniteDiff
-using Optimization, OptimizationOptimisers, OptimizationOptimJL
+# using ADTypes, CairoMakie, OrdinaryDiffEq, LinearAlgebra, ManifoldNeuralODEs,
+#       NonlinearSolve, SciMLSensitivity, Lux, Random, Optimisers, Zygote, Test,
+#       ComponentArrays, FastClosures, ForwardDiff, FiniteDiff
+# using Optimization, OptimizationOptimisers, OptimizationOptimJL
 
+using BatchedRoutines, ComponentArrays, FastClosures, Lux, ManifoldNeuralODEs,
+      OrdinaryDiffEq, SciMLSensitivity, StableRNGs, Statistics
+using Optimization, OptimizationOptimisers, OptimizationOptimJL
+using CairoMakie, Printf
+
+const gdev = gpu_device()
+const rng = StableRNG(0)
+
+# Define the problem
 u0_1 = rand(Float32, 1, 32)
 u0_2 = sqrt.(2 .- u0_1 .^ 2)
 u0 = vcat(u0_1, u0_2)
@@ -18,257 +27,132 @@ cb = SingleFactorizeManifoldProjection(g; save=false, abstol=1e-6, reltol=1e-3)
 prob = ODEProblem(f, u0, (0.0f0, 5.0f0))
 sol_true = solve(prob, Vern7(); callback=cb, saveat=0.01)
 
-sol_true_2 = solve(remake(prob; tspan=(0.0f0, 50.0f0)), Vern7(); callback=cb)
+const tsteps = sol_true.t
 
-plot(sol_true_2)
+target_points = map(Base.Fix1(broadcast, Float32), sol_true(tsteps).u)
 
-function plot_trajectory(
-        pred_trajectory, title; ts=0.0:0.01:50.0, true_trajectory=sol_true_2)
-    fig = Figure(; size=(550 * (2 - (true_trajectory === nothing)), 400))
-    ax = Axis3(fig[1, 1]; xlabel="x", ylabel="y", zlabel="t")
-    pred_trajectory = pred_trajectory(ts)
-    lines!(ax, pred_trajectory[1, :], pred_trajectory[2, :], pred_trajectory.t; color=:blue)
-    ax.title = "Predicted Trajectory"
+function plot_trajectories(pred_traj, title; N=1, tsteps=tsteps, true_trajectory=nothing)
+    fig = Figure(; size=(516 * (2 - (true_trajectory === nothing)), 516))
+    ax = CairoMakie.Axis(fig[1, 1]; xlabel="x", ylabel="y")
+    pred_traj = Array(pred_traj(tsteps))
+    for i in 1:min(N, size(pred_traj, 2))
+        lines!(ax, pred_traj[1, i, :], pred_traj[2, i, :]; colormap=:seaborn_bright)
+    end
+
     if true_trajectory !== nothing
-        ax = Axis3(fig[1, 2]; xlabel="x", ylabel="y", zlabel="t")
-        true_trajectory = true_trajectory(ts)
-        lines!(
-            ax, true_trajectory[1, :], true_trajectory[2, :], true_trajectory.t; color=:red)
+        ax.title = "Predicted Trajectory"
+        ax = CairoMakie.Axis(fig[1, 2]; xlabel="x", ylabel="y")
+        true_trajectory = Array(true_trajectory(tsteps))
+        for i in 1:min(N, size(true_trajectory, 2))
+            lines!(ax, true_trajectory[1, i, :],
+                true_trajectory[2, i, :]; colormap=:seaborn_bright)
+        end
         ax.title = "True Trajectory"
     end
+
     fig[0, :] = Label(fig, title; font=:bold, fontsize=20, tellwidth=false)
-    fig
+    return fig
 end
 
-# plot_trajectory(sol_true_2, "Ground Truth"; true_trajectory=nothing)
+plot_trajectories(sol_true, "Ground Truth"; N=16, tsteps=0.0:0.01:5.0)
 
-# CONFIG
+# Training Helpers
 function loss_neuralode_no_penalty(model, u0, target, ps, st)
-    sol = first(model(u0, ps, st))
+    preds, loss_ms = ManifoldNeuralODEs.multiple_shooting(
+        model, ps, st, target, tsteps; n_shoots=3, λ=100.0f0)
     loss = 0.0f0
-    for i in eachindex(sol.u)
-        loss += mean(abs2, sol.u[i] .- target.u[i])
+    for i in eachindex(preds)
+        loss += mean(abs2, preds[i] .- target[i])
     end
-    return loss / length(sol_true.u)
-end
-
-function loss_neuralode_soft_penalty(model, u0, target, ps, st, g, λ)
-    sol = first(model(u0, ps, st))
-    l1 = 0.0f0
-    for i in eachindex(sol.u)
-        l1 += mean(abs2, sol.u[i] .- target.u[i])
-    end
-    l1 /= length(sol_true.u)
-    l2 = λ * mean(abs2, mean.(g.(sol.u, nothing, sol.t)))
-    return l1 + λ * l2, l1, l2
+    loss /= length(preds)
+    return loss + loss_ms, loss, loss_ms
 end
 
 model = Chain(
     Dense(2 => 16, tanh), Dense(16 => 16, tanh), Dense(16 => 16, tanh), Dense(16 => 2))
 
-# Vanilla Neural ODE
-node = NeuralODE(model, prob.tspan, Tsit5(); abstol=1e-6, reltol=1e-3, saveat=sol_true.t,
-    sensealg=BacksolveAdjoint(; autojacvec=ZygoteVJP()))
-ps_node, st_node = Lux.setup(Xoshiro(0), node)
-ps_node = ComponentArray(ps_node)
+hnn_model = Chain(
+    Dense(2 => 16, tanh), Dense(16 => 16, tanh), Dense(16 => 16, tanh), Dense(16 => 1))
 
-__opt_node = @closure (ps, _) -> begin
-    loss_neuralode_no_penalty(node, u0, sol_true, ps, st_node)
+function train_model(node, name::String, rng, u0, target; print_freq=10,
+        doplot=true, node_test=node, ps_resume=nothing)
+    ps, st = Lux.setup(rng, node)
+    if ps_resume === nothing
+        ps = ComponentArray(ps)
+    else
+        ps = ComponentArray(ps_resume)
+    end
+
+    opt_node = @closure (ps, _) -> begin
+        return loss_neuralode_no_penalty(node, u0, target, ps, st)
+    end
+
+    opt_f = OptimizationFunction(opt_node, AutoZygote())
+    opt_prob = OptimizationProblem(opt_f, ps, nothing)
+
+    i = Ref(0)
+    timer = Ref(0.0)
+    node_cb = @closure (ps, loss, loss_main, loss_ms) -> begin
+        i[] += 1
+        t1 = time()
+        if i[] % print_freq == 0
+            @printf "%25s %10s Epoch: %05d %10s Loss: %12g %10s Loss MS: %12g %10s Time Elapsed: %6fs\n" name "" i[] "" loss_main "" loss_ms "" (time()-timer[])
+            if doplot
+                sol = first(node_test(u0, ps.u, st))
+                display(plot_trajectories(
+                    sol, "[$name] Predicted Trajectory"; N=3, tsteps=0.0:0.001:16.0))
+            end
+        end
+        timer[] -= time() - t1
+        return false  # TODO: early stopping
+    end
+
+    timer[] = time()
+    opt_result = solve(
+        opt_prob, OptimizationOptimisers.Adam(0.003f0); callback=node_cb, maxiters=5000)
+
+    opt_prob = OptimizationProblem(opt_f, opt_result.u, nothing)
+    opt_result2 = solve(opt_prob2, OptimizationOptimJL.LBFGS();
+        callback=node_cb, maxiters=100, allow_f_increases=true)
+
+    return opt_result.u
 end
 
-opt_f = OptimizationFunction(__opt_node, AutoZygote())
-opt_prob = OptimizationProblem(opt_f, ps_node, nothing)
+# # plot_trajectory(sol_true_2, "Ground Truth"; true_trajectory=nothing)
 
+## 1. Vanilla Neural ODE
+node = NeuralODE(model, Float32.(prob.tspan), Tsit5(); abstol=1e-3, reltol=1e-3,
+    saveat=tsteps, sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
 node_test = NeuralODE(model, (0.0f0, 50.0f0), Tsit5(); abstol=1e-6, reltol=1e-3)
+ps_node = train_model(
+    node, "Vanilla NeuralODE", rng, u0, target_points; node_test=node_test)
 
-begin
-    i_node = 0
-    node_cb = (ps, loss) -> begin
-        global i_node, start_time_node
-        t1 = time()
-        i_node += 1
-        if i_node % 10 == 0
-            println("[Vanilla NeuralODE] Iteration: ", i_node, " | Loss: ",
-                loss, " | Time Elapsed: ", time() - start_time_node)
-            sol = first(node_test(u0, ps.u, st_node))
-            display(plot_trajectory(sol, "Simple NeuralODE"))
-        end
-        start_time_node -= time() - t1
-        return false
-    end
+## 2. Hamiltonian Neural ODE
+hnode = NeuralHamiltonianODE(
+    hnn_model, Float32.(prob.tspan), Tsit5(); abstol=1e-3, reltol=1e-3,
+    saveat=tsteps, sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
+hnode_test = NeuralHamiltonianODE(
+    hnn_model, (0.0f0, 50.0f0), Tsit5(); abstol=1e-6, reltol=1e-3)
+ps_hnode = train_model(
+    hnode, "Hamiltonian NeuralODE", rng, u0, target_points; node_test=hnode_test)
 
-    start_time_node = time()
-    res = solve(opt_prob, Optimisers.Adam(0.001f0); callback=node_cb, maxiters=1000)
-
-    opt_prob2 = remake(opt_prob; u0=res.u)
-    res2 = solve(opt_prob2, LBFGS(); callback=node_cb, maxiters=100, allow_f_increases=true)
-end
-
-node_test_final = NeuralODE(model, (0.0f0, 100.0f0), Tsit5(); abstol=1e-6, reltol=1e-3,
-    sensealg=BacksolveAdjoint(; autojacvec=ZygoteVJP()))
-
-node_final_ps = res2.u
-
-sol_node = first(node_test_final(u0, node_final_ps, st_node))
-
-fig = plot_trajectory(
-    sol_node, "Simple NeuralODE"; ts=0.0:0.01:100.0, true_trajectory=nothing)
-save("simple_neuralode.svg", fig)
-
-# Neural ODE with soft penalty
-ps_node2, st_node2 = Lux.setup(Xoshiro(0), node)
-ps_node2 = ComponentArray(ps_node2)
-
-__opt_node2 = @closure (ps, _) -> begin
-    loss_neuralode_soft_penalty(node, u0, sol_true, ps, st_node2, g, 1.0f0)
-end
-
-opt_f2 = OptimizationFunction(__opt_node2, AutoZygote())
-opt_prob2 = OptimizationProblem(opt_f2, ps_node2, nothing)
-
-node_test2 = NeuralODE(model, (0.0f0, 50.0f0), Tsit5(); abstol=1e-6, reltol=1e-3)
-
-begin
-    i_node2 = 0
-    node_cb2 = (ps, loss_total, loss, l2) -> begin
-        global i_node2, start_time_node2
-        t1 = time()
-        i_node2 += 1
-        if i_node2 % 10 == 0
-            println("[Vanilla NeuralODE with Soft Penalty] Iteration: ",
-                i_node2, " | Loss: ", loss, " | Penalty Loss: ",
-                l2, " | Time Elapsed: ", time() - start_time_node2)
-            sol = first(node_test2(u0, ps.u, st_node2))
-            display(plot_trajectory(sol, "Simple NeuralODE with Soft Penalty"))
-        end
-        start_time_node -= time() - t1
-    end
-
-    start_time_node2 = time()
-    res = solve(opt_prob2, Optimisers.Adam(0.001f0); callback=node_cb2, maxiters=1000)
-
-    opt_prob3 = remake(opt_prob2; u0=res.u)
-    res2 = solve(
-        opt_prob3, LBFGS(); callback=node_cb2, maxiters=100, allow_f_increases=true)
-end
-
-node_test_final2 = NeuralODE(model, (0.0f0, 100.0f0), Tsit5(); abstol=1e-6, reltol=1e-3,
-    sensealg=BacksolveAdjoint(; autojacvec=ZygoteVJP()))
-
-node_final_ps2 = res2.u
-
-sol_node2 = first(node_test_final2(u0, node_final_ps2, st_mnode))
-
-fig = plot_trajectory(sol_node2, "Simple NeuralODE with Soft Penalty";
-    ts=0.0:0.01:100.0, true_trajectory=nothing)
-save("simple_neuralode_soft_penalty.svg", fig)
-
-# Use a stabilization term
-snode = StabilizedNeuralODE(model, g, 1.0f0, prob.tspan, Tsit5(); abstol=1e-6, reltol=1e-3,
-    saveat=sol_true.t, sensealg=BacksolveAdjoint(; autojacvec=ZygoteVJP()),
-    manifold_jacobian=g_jac, jacobian_ad=AutoForwardDiff(; chunksize=2))
-ps_snode, st_snode = Lux.setup(Xoshiro(0), snode)
-ps_snode = ComponentArray(ps_snode)
-
-__opt_snode = @closure (ps, _) -> begin
-    loss_neuralode_no_penalty(snode, u0, sol_true, ps, st_snode)
-end
-
-opt_f = OptimizationFunction(__opt_snode, AutoZygote())
-
-opt_prob = OptimizationProblem(opt_f, ps_snode, nothing)
-
+## 3. Stabilized
+snode = StabilizedNeuralODE(
+    model, g, 1.0f0, Float32.(prob.tspan), Tsit5(); manifold_jacobian=g_jac,
+    sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()), abstol=1e-3, reltol=1e-3)
 snode_test = StabilizedNeuralODE(
-    model, g, 1.0f0, (0.0f0, 50.0f0), Tsit5(); abstol=1e-6, reltol=1e-3,
-    manifold_jacobian=g_jac, jacobian_ad=AutoForwardDiff(; chunksize=2))
+    model, g, 1.0f0, (0.0f0, 50.0f0), Tsit5(); abstol=1e-6, reltol=1e-3)
+ps_snode = train_model(
+    snode, "Stabilized NeuralODE", rng, u0, target_points; node_test=snode_test)
 
-begin
-    i_snode = 0
-    snode_cb = (ps, loss) -> begin
-        global i_snode, start_time_snode
-        t1 = time()
-        i_snode += 1
-        if i_snode % 10 == 0
-            println("[Stabilized NeuralODE] Iteration: ", i_snode, " | Loss: ",
-                loss, " | Time Elapsed: ", time() - start_time_snode)
-            sol = first(snode_test(u0, ps.u, st_snode))
-            display(plot_trajectory(sol, "Stabilized NeuralODE"))
-        end
-        start_time_snode -= time() - t1
-        return false
-    end
-
-    start_time_snode = time()
-    res = solve(opt_prob, Optimisers.Adam(0.001f0); callback=snode_cb, maxiters=1000)
-
-    opt_prob2 = remake(opt_prob; u0=res.u)
-    res2 = solve(
-        opt_prob2, LBFGS(); callback=snode_cb, maxiters=100, allow_f_increases=true)
-end
-
-snode_test_final = StabilizedNeuralODE(
-    model, g, 1.0f0, (0.0f0, 100.0f0), Tsit5(); abstol=1e-6, reltol=1e-3,
-    manifold_jacobian=g_jac, jacobian_ad=AutoForwardDiff(; chunksize=2))
-
-sol_snode = first(snode_test_final(u0, res2.u, st_snode))
-
-fig = plot_trajectory(
-    sol_snode, "Stabilized NeuralODE"; ts=0.0:0.01:100.0, true_trajectory=nothing)
-
-save("stabilized_neuralode.svg", fig)
-
-# Use manifold projection using nonlinear solvers
+## 4. Manifold Projected Neural ODE
 mnode = ManifoldProjectedNeuralODE(
-    model, g, prob.tspan, VCAB3(); abstol=1e-3, reltol=1e-3, saveat=sol_true.t,
-    sensealg = BacksolveAdjoint(; autojacvec=ZygoteVJP()),
-    manifold_jacobian=g_jac, verbose=false)
-ps_mnode, st_mnode = Lux.setup(Xoshiro(0), mnode)
-ps_mnode = ComponentArray(ps_mnode)
-
-__opt_mnode = @closure (ps, _) -> begin
-    loss_neuralode_no_penalty(mnode, u0, sol_true, ps, st_mnode)
-end
-
-opt_f = OptimizationFunction(__opt_mnode, AutoZygote())
-opt_prob = OptimizationProblem(opt_f, ps_mnode, nothing)
-
+    model, g, Float32.(prob.tspan), Tsit5(); abstol=1e-3,
+    reltol=1e-3, saveat=tsteps, sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()),
+    manifold_jacobian=g_jac, verbose=true,
+    projection_kwargs=(; abstol=1e-5, reltol=1e-5))
 mnode_test = ManifoldProjectedNeuralODE(
-    model, g, (0.0f0, 50.0f0), Vern9(); abstol=1e-9, reltol=1e-6,
-    manifold_jacobian=g_jac, jacobian_ad=AutoForwardDiff(; chunksize=2))
-
-begin
-    i_mnode = 0
-    mnode_cb = (ps, loss) -> begin
-        global i_mnode, start_time_mnode
-        t1 = time()
-        i_mnode += 1
-        if i_mnode % 10 == 0
-            println("[Manifold Projected NeuralODE] Iteration: ", i_mnode,
-                " | Loss: ", loss, " | Time Elapsed: ", time() - start_time_mnode)
-            sol = first(mnode_test(u0, ps.u, st_mnode))
-            display(plot_trajectory(sol, "Manifold Projected NeuralODE"))
-        end
-        start_time_mnode -= time() - t1
-        return false
-    end
-
-    start_time_mnode = time()
-    res = solve(opt_prob, Optimisers.Adam(0.001f0); callback=mnode_cb, maxiters=1000)
-
-    opt_prob2 = remake(opt_prob; u0=res.u)
-    res2 = solve(
-        opt_prob2, LBFGS(); callback=mnode_cb, maxiters=100, allow_f_increases=true)
-end
-
-mnode_test_final = ManifoldProjectedNeuralODE(
-    model, g, (0.0f0, 100.0f0), Vern9(); abstol=1e-9, reltol=1e-6,
-    manifold_jacobian=g_jac, jacobian_ad=AutoForwardDiff(; chunksize=2), saveat=0.001f0)
-
-ps_mnode_final = res2.u
-
-sol_mnode = first(mnode_test_final(u0, ps_mnode_final, st_mnode))
-
-fig = plot_trajectory(
-    sol_mnode, "Manifold Projected NeuralODE"; ts=0.0:0.01:100.0, true_trajectory=nothing)
-
-save("manifold_projected_neuralode.svg", fig)
+    model, g, (0.0f0, 16.0f0), Vern7(); abstol=1e-6,
+    reltol=1e-6, projection_kwargs=(; abstol=1e-5, reltol=1e-5))
+ps_mnode = train_model(mnode, "Manifold Projected NeuralODE", rng,
+    u0, target_points; node_test=mnode_test)
