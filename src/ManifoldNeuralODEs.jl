@@ -13,6 +13,7 @@ import PrecompileTools: @recompile_invalidations
     using ForwardDiff: ForwardDiff
     using LinearAlgebra: LinearAlgebra, axpy!, cholesky!, ldiv!
     using Lux: Lux, AbstractExplicitContainerLayer, StatefulLuxLayer
+    using Random: AbstractRNG
     using SciMLBase: SciMLBase, AbstractAdjointSensitivityAlgorithm, DiscreteCallback,
                      NonlinearFunction, NonlinearProblem, ODEFunction, ODEProblem,
                      ReturnCode, isinplace, solve

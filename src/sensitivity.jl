@@ -21,6 +21,8 @@ end
 
 # This is mostly a copy of DiffEqBase._concrete_solve_adjoint from SciMLSensitivity.jl
 # I will upstream this function after some testing is done
+
+# FIXME: We should use the solution before the callbacks are applied.
 function DiffEqBase._concrete_solve_adjoint(
         prob::ODEProblem, alg, _sensealg::ManifoldGradientFreeAdjoint, u0,
         p, originator::SciMLBase.ADOriginator, args...; save_start=true,
@@ -203,11 +205,13 @@ function DiffEqBase._concrete_solve_adjoint(
 
         # Remove the AbstractManifoldProjectionAlgorithm{true} from the callback
         # NOTE: This is the main part, we filter out the necessary callbacks
-        continuous_callbacks = cb.continuous_callbacks
-        discrete_callbacks = filter(
-            x -> !(x.affect! isa AbstractManifoldProjectionAlgorithm{true}),
-            cb.discrete_callbacks)
-        cb = SciMLBase.CallbackSet(continuous_callbacks, discrete_callbacks)
+        if cb !== nothing
+            continuous_callbacks = cb.continuous_callbacks
+            discrete_callbacks = filter(
+                x -> !(x.affect! isa AbstractManifoldProjectionAlgorithm{true}),
+                cb.discrete_callbacks)
+            cb = SciMLBase.CallbackSet(continuous_callbacks, discrete_callbacks)
+        end
 
         if haskey(kwargs_adj, :callback_adj)
             cb2 = SciMLBase.CallbackSet(cb, kwargs[:callback_adj])

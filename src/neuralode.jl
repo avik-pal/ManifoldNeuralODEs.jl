@@ -79,6 +79,10 @@ end
     kwargs
 end
 
+function Lux.initialstates(rng::AbstractRNG, model::ManifoldProjectedNeuralODE)
+    return (; model=Lux.initialstates(rng, model.model), disable_callback=Val(false))
+end
+
 function ManifoldProjectedNeuralODE(model, g::G, tspan, args...;
         projection_alg::Type{PAlg}=SingleFactorizeManifoldProjection,
         jacobian_ad=AutoForwardDiff(), manifold_jacobian=nothing,
@@ -95,7 +99,7 @@ end
 
 function (node::ManifoldProjectedNeuralODE{G, C})(
         x::AbstractArray{T, N}, ps, st) where {C, G, T, N}
-    model = StatefulLuxLayer(node.model, nothing, st)
+    model = StatefulLuxLayer(node.model, nothing, st.model)
 
     dudt(u, p, t) = model(u, p)
 
@@ -104,9 +108,14 @@ function (node::ManifoldProjectedNeuralODE{G, C})(
     u0 = node.augment_dim === nothing ? x :
          cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
 
-    g = @closure (u, p, t) -> node.g(u, p, t) .- node.g(x, p, t)
+    if st.disable_callback === Val(true)
+        prob = ODEProblem(ff, u0, node.tspan, ps; node.kwargs...)
+    else
+        g = @closure (u, p, t) -> node.g(u, p, t) .- node.g(x, p, t)
+        prob = ODEProblem(
+            ff, u0, node.tspan, ps; callback=node.callback_fn(g), node.kwargs...)
+    end
 
-    prob = ODEProblem(ff, u0, node.tspan, ps; callback=node.callback_fn(g), node.kwargs...)
-
-    return solve(prob, node.args...; node.kwargs...), model.st
+    return (
+        solve(prob, node.args...; node.kwargs...), (; model=model.st, st.disable_callback))
 end

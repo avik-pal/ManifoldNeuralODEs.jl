@@ -10,6 +10,7 @@ end
 
 SciMLBase.isinplace(::StabilizedODEFunction{iip}) where {iip} = iip
 
+# TODO: This can be reimplemented as a linear solve which would be more efficient
 function (f::StabilizedODEFunction{false, Nothing})(u, p, t)
     F, g = f.Fg(u, p, t)
     return f.f(u, p, t) .- reshape(f.γ .* _unwrap_batched_array(F * g), size(u))

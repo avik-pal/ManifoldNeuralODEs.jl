@@ -49,8 +49,8 @@ function (proj::SingleFactorizeManifoldProjection)(integrator)
 
     internal_solve_failed && SciMLBase.terminate!(integrator, ReturnCode.ConvergenceFailure)
 
-    u′ = u .+ λ * J
-    copyto!(integrator.u, u′)
+    LinearAlgebra.mul!(u, λ, J, true, true)
+    copyto!(integrator.u, u)
 end
 
 function SingleFactorizeManifoldProjection(
