@@ -1,3 +1,8 @@
+function _update_tspan_saveat(model, tspan, saveat)
+    model = @set model.tspan = tspan
+    return @set model.kwargs = merge(NamedTuple(model.kwargs), (; saveat=saveat))
+end
+
 # Vanilla Neural ODE
 @concrete struct NeuralODE <: AbstractNeuralODE
     model
@@ -69,7 +74,7 @@ function (node::StabilizedNeuralODE{G})(x::AbstractArray{T, N}, ps, st) where {G
 end
 
 # Manifold Projected Neural ODE
-@concrete struct ManifoldProjectedNeuralODE{G, C} <: AbstractManifoldNeuralODE
+@concrete struct ManifoldProjectedNeuralODE{PG, G, C} <: AbstractManifoldNeuralODE
     model
     g::G
     tspan
@@ -79,22 +84,27 @@ end
     kwargs
 end
 
+function _update_tspan_saveat(pg::ManifoldProjectedNeuralODE{PG}, tspan, saveat) where {PG}
+    kwargs = merge(NamedTuple(pg.kwargs), (; saveat=saveat))
+    return ManifoldProjectedNeuralODE{PG}(
+        pg.model, pg.g, tspan, pg.augment_dim, pg.callback_fn, pg.args, kwargs)
+end
+
 function ManifoldProjectedNeuralODE(model, g::G, tspan, args...;
-        projection_alg::Type{PAlg}=SingleFactorizeManifoldProjection,
-        jacobian_ad=AutoForwardDiff(), manifold_jacobian=nothing,
-        projection_kwargs=(;), callback=nothing,
-        sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()),
+        projection_alg::Type{PAlg}=SingleFactorizeManifoldProjection{true},
+        jacobian_ad=AutoForwardDiff(), manifold_jacobian=nothing, projection_kwargs=(;),
+        callback=nothing, sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()),
         augment_dim=nothing, kwargs...) where {G, PAlg}
     cb_proj = @closure g -> PAlg(
         g; jacobian_ad, manifold_jacobian, save=false, projection_kwargs...)
     cb_fn = callback === nothing ? cb_proj :
             @closure g -> SciMLBase.CallbackSet(callback, cb_proj(g))
-    return ManifoldProjectedNeuralODE(model, g, tspan, augment_dim, cb_fn, args,
-        merge(NamedTuple(kwargs), (; sensealg=ManifoldGradientFreeAdjoint(sensealg))))
+    return ManifoldProjectedNeuralODE{_no_param_gradient(PAlg)}(
+        model, g, tspan, augment_dim, cb_fn, args, merge(NamedTuple(kwargs), (; sensealg)))
 end
 
-function (node::ManifoldProjectedNeuralODE{G, C})(
-        x::AbstractArray{T, N}, ps, st) where {C, G, T, N}
+function (node::ManifoldProjectedNeuralODE{PG, G, C})(
+        x::AbstractArray{T, N}, ps, st) where {C, G, PG, T, N}
     model = StatefulLuxLayer(node.model, nothing, st)
 
     dudt(u, p, t) = model(u, p)
@@ -104,7 +114,11 @@ function (node::ManifoldProjectedNeuralODE{G, C})(
     u0 = node.augment_dim === nothing ? x :
          cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
 
-    g = @closure (u, p, t) -> node.g(u, p, t) .- node.g(x, p, t)
+    # Use the initial condition to only get the initial manifold value and don't propagate
+    # the gradient through the initial condition
+    # TODO: Maybe we need to do it for the other AD backends as well?
+    x_ = eltype(x) <: ForwardDiff.Dual ? ForwardDiff.value.(x) : x
+    g = @closure (u, p, t) -> node.g(u, p, t) .- node.g(x_, p, t)
 
     prob = ODEProblem(ff, u0, node.tspan, ps; callback=node.callback_fn(g), node.kwargs...)
 

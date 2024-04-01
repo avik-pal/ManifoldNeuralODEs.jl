@@ -4,8 +4,9 @@ import PrecompileTools: @recompile_invalidations
 
 @recompile_invalidations begin
     import ADTypes: AutoFiniteDiff, AutoForwardDiff, AutoZygote
-    import BatchedRoutines: BatchedRoutines, UniformBlockDiagonalMatrix, batched_gradient,
-                            batched_jacobian, batched_mul, batched_pinv
+    import BatchedRoutines: BatchedRoutines, UniformBlockDiagonalOperator, batched_gradient,
+                            batched_jacobian, batched_mul, batched_pinv, nbatches
+    using ComponentArrays: ComponentArray, ComponentArrays
     using ConcreteStructs: @concrete
     using ChainRulesCore: ChainRulesCore, NoTangent
     using DiffEqBase: DiffEqBase
@@ -13,11 +14,13 @@ import PrecompileTools: @recompile_invalidations
     using ForwardDiff: ForwardDiff
     using LinearAlgebra: LinearAlgebra, axpy!, cholesky!, ldiv!
     using Lux: Lux, AbstractExplicitContainerLayer, StatefulLuxLayer
+    using ReverseDiff: ReverseDiff
     using SciMLBase: SciMLBase, AbstractAdjointSensitivityAlgorithm, DiscreteCallback,
                      NonlinearFunction, NonlinearProblem, ODEFunction, ODEProblem,
                      ReturnCode, isinplace, solve
     using SciMLSensitivity: SciMLSensitivity, BacksolveAdjoint, GaussAdjoint,
                             InterpolatingAdjoint, QuadratureAdjoint, ZygoteVJP
+    using SimpleNonlinearSolve: SimpleNonlinearSolve, AbstractSimpleNonlinearSolveAlgorithm
     using Statistics: mean
     using Setfield: @set, @set!
 end
@@ -28,10 +31,10 @@ abstract type AbstractNeuralODE <: AbstractExplicitContainerLayer{(:model,)} end
 abstract type AbstractManifoldNeuralODE <: AbstractNeuralODE end
 
 @inline _unwrap_batched_array(x::AbstractArray) = x
-@inline _unwrap_batched_array(x::UniformBlockDiagonalMatrix) = x.data
+@inline _unwrap_batched_array(x::UniformBlockDiagonalOperator) = x.data
 
-@inline _wrap_batched_array(x::AbstractArray{T, 3}) where {T} = UniformBlockDiagonalMatrix(x)
-@inline _wrap_batched_array(x::UniformBlockDiagonalMatrix) = x
+@inline _wrap_batched_array(x::AbstractArray{T, 3}) where {T} = UniformBlockDiagonalOperator(x)
+@inline _wrap_batched_array(x::UniformBlockDiagonalOperator) = x
 
 # TODO (upstream-patch): ReverseDiff doesn't work with cat(...; dims=Val(...))
 # Fix https://github.com/JuliaDiff/ReverseDiff.jl/blob/c982cde5494fc166965a9d04691f390d9e3073fd/src/derivatives/arrays.jl#L105
@@ -58,7 +61,8 @@ include("multiple_shooting.jl")
 export NeuralODE
 export StabilizedODEFunction, StabilizedNeuralODE
 export HamiltonianNN, NeuralHamiltonianODE
-export SingleFactorizeManifoldProjection, ManifoldGradientFreeAdjoint
+export SingleFactorizeManifoldProjection, SimpleManifoldProjection,
+       ManifoldGradientFreeAdjoint
 export ManifoldProjectedNeuralODE
 
 end

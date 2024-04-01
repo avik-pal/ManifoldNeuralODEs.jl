@@ -112,7 +112,7 @@ end
     end
 end
 
-@testset "Hamiltonian Neural Networks" setup=[NeuralODETestDynamics] begin
+@testitem "Hamiltonian Neural Networks" setup=[NeuralODETestDynamics] begin
     using ADTypes, ComponentArrays, Lux, ForwardDiff, OrdinaryDiffEq, Random,
           SciMLSensitivity, Zygote
 
@@ -163,7 +163,7 @@ end
     end
 end
 
-@testset "Manifold Projected Neural ODEs" setup=[NeuralODETestDynamics] begin
+@testitem "Manifold Projected Neural ODEs" setup=[NeuralODETestDynamics] begin
     using ADTypes, ComponentArrays, Lux, ForwardDiff, OrdinaryDiffEq, Random,
           SciMLSensitivity, Zygote
 

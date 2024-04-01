@@ -12,8 +12,7 @@
     sols = map(ranges) do rg
         _tspan = (tsteps[rg[1]], tsteps[rg[end]])
         _saveat = tsteps[rg]
-        _model = @set model.tspan = _tspan
-        _model = @set _model.kwargs = merge(NamedTuple(_model.kwargs), (; saveat=_saveat))
+        _model = _update_tspan_saveat(model, _tspan, _saveat)
         _u0 = target[rg[1]]
         # FIXME: RAT  has a bug in solution indexing rrule
         return first(_model(_u0, ps, st)).u
