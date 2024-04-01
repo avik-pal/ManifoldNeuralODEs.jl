@@ -2,7 +2,7 @@ using BatchedRoutines, ComponentArrays, FastClosures, Lux, ManifoldNeuralODEs,
       OrdinaryDiffEq, SciMLSensitivity, StableRNGs, Statistics
 using Optimization, OptimizationOptimisers, OptimizationOptimJL
 using CairoMakie, Printf
-using LuxCUDA
+# using LuxCUDA
 
 const gdev = gpu_device()
 
@@ -38,14 +38,14 @@ function constraints_jacobian(u, p, t)
 end
 
 ## TODO: Train on larger datasets
-u0_train_generator = initial_conditions(128, Float64)  # For High Accuracy
+u0_train_generator = initial_conditions(2, Float64)  # For High Accuracy
 u0_train = Float32.(u0_train_generator)
 H₀ = hamiltonian(u0_train_generator)
 period = maximum(@. 2π * (2 * abs(H₀))^(-3 / 2))  # We want one full period for each trajectory
-const tsteps = 0.0:0.05:(2period)
+const tsteps = 0.0:1.0:(2period)
 
 # Generate Training Data
-cb_generator = SingleFactorizeManifoldProjection(
+cb_generator = SimpleManifoldProjection(
     (u, p, t) -> constraints(u, p, t) .- constraints(u0_train_generator, p, t);
     save=false, abstol=1e-12, reltol=1e-12)
 prob_generator = ODEProblem(two_body_dynamics, u0_train_generator, extrema(tsteps))
@@ -81,8 +81,10 @@ plot_trajectories(sol_train_high_accuracy, "Ground Truth"; N=16, tsteps=0.0:0.01
 
 # Training Helpers
 function loss_neuralode_no_penalty(model, u0, target, ps, st)
-    preds, loss_ms = ManifoldNeuralODEs.multiple_shooting(
-        model, ps, st, target, tsteps; n_shoots=3, λ=100.0f0)
+    # preds, loss_ms = ManifoldNeuralODEs.multiple_shooting(
+    #     model, ps, st, target, tsteps; n_shoots=3, λ=100.0f0)
+    loss_ms = eltype(u0)(0)
+    preds = first(model(u0, ps, st)).u
     loss = 0.0f0
     for i in eachindex(preds)
         loss += mean(abs2, preds[i] .- target[i])
@@ -130,13 +132,13 @@ function train_model(node, name::String, rng, u0, target; print_freq=10,
 
     timer[] = time()
     opt_result = solve(
-        opt_prob, OptimizationOptimisers.Adam(0.003f0); callback=node_cb, maxiters=5000)
+        opt_prob, OptimizationOptimisers.Adam(0.003f0); callback=node_cb, maxiters=500)
 
     opt_prob = OptimizationProblem(opt_f, opt_result.u, nothing)
-    opt_result2 = solve(opt_prob2, OptimizationOptimJL.LBFGS();
+    opt_result2 = solve(opt_prob, OptimizationOptimJL.LBFGS();
         callback=node_cb, maxiters=100, allow_f_increases=true)
 
-    return opt_result.u
+    return opt_result2.u
 end
 
 # Testing Different Models
@@ -148,7 +150,7 @@ end
 
 ## 1. Vanilla Neural ODE
 node = NeuralODE(model, Float32.(prob_generator.tspan), Tsit5(); abstol=1e-3, reltol=1e-3,
-    saveat=tsteps, sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
+    saveat=tsteps, sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP()))
 node_test = NeuralODE(model, (0.0f0, 16.0f0), Tsit5(); abstol=1e-6, reltol=1e-3)
 ps_node = train_model(
     node, "Vanilla NeuralODE", rng, u0_train, target_points; node_test=node_test)
@@ -157,8 +159,8 @@ ps_node = train_model(
 
 ## 3. Stabilized
 snode = StabilizedNeuralODE(model, constraints, 1.0f0, Float32.(prob_generator.tspan),
-    Tsit5(); manifold_jacobian=constraints_jacobian,
-    sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()), abstol=1e-3, reltol=1e-3)
+    Tsit5(); manifold_jacobian=constraints_jacobian, saveat=tsteps,
+    sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP()), abstol=1e-3, reltol=1e-3)
 snode_test = StabilizedNeuralODE(
     model, constraints, 1.0f0, (0.0f0, 16.0f0), Tsit5(); abstol=1e-6, reltol=1e-3)
 ps_snode = train_model(
@@ -166,10 +168,12 @@ ps_snode = train_model(
 
 ## 4. Manifold Projected Neural ODE
 mnode = ManifoldProjectedNeuralODE(
-    model, constraints, Float32.(prob_generator.tspan), Tsit5(); abstol=1e-3,
-    reltol=1e-3, saveat=tsteps, sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()),
+    model, constraints, Float32.(prob_generator.tspan), Tsit5();
+    abstol=1e-3, reltol=1e-3, saveat=tsteps, tstops=tsteps,
+    sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP()),
     manifold_jacobian=constraints_jacobian, verbose=true,
-    projection_kwargs=(; abstol=1e-5, reltol=1e-5))
+    projection_alg=ManifoldNeuralODEs.RobustManifoldProjection{false},
+    projection_kwargs=(; abstol=1e-3, reltol=1e-3))
 mnode_test = ManifoldProjectedNeuralODE(
     model, constraints, (0.0f0, 16.0f0), Vern7(); abstol=1e-6,
     reltol=1e-6, projection_kwargs=(; abstol=1e-5, reltol=1e-5))

@@ -85,6 +85,7 @@ end
 
 @concrete struct SingleFactorizeNewtonRaphson <: AbstractSimpleNonlinearSolveAlgorithm
     jacobian_ad
+    approx_jac
 end
 
 function perform_affect!(integrator, alg::SingleFactorizeManifoldProjection, u, p, t)
@@ -109,27 +110,27 @@ function perform_affect!(integrator, alg::SingleFactorizeManifoldProjection, u, 
     end
 
     f = @closure (λ, upJ) -> begin
-        u_, p_, J_ = fetch_upJ(upJ) 
+        u_, p_, J_ = fetch_upJ(upJ)
         λ_ = reshape(λ, :, nbatches(J_))  # FIXME: Thanks ReverseDiff
         X = alg.g(u_ .+ λ_ * J_, p_, t)
         return X
     end
 
-    jac = @closure (λ, upJ) -> begin
+    approx_jac = @closure (λ, upJ) -> begin
         _, _, J_ = fetch_upJ(upJ)
-        return J_ * J_'
+        return J_
     end
 
     upJ = vcat(vec(u), p_data, vec(J.data))
 
-    @show typeof(upJ)
-
     λ = CRC.@ignore_derivatives begin
         fill!(alg.g(u, p, t), false)
     end
-    internal_prob = NonlinearProblem(NonlinearFunction{false}(f; jac), λ, upJ)
-    internal_alg = SingleFactorizeNewtonRaphson(alg.jacobian_ad)
+    # Don't pass in `jac`, it will mess up the adjoint calculation
+    internal_prob = NonlinearProblem(NonlinearFunction{false}(f), λ, upJ)
+    internal_alg = SingleFactorizeNewtonRaphson(alg.jacobian_ad, approx_jac)
     sol = solve(internal_prob, internal_alg; alg.kwargs...)
+    # @show sol.resid
 
     # Path to allow testing
     integrator === nothing && return u .+ sol.u * J
@@ -140,7 +141,7 @@ function perform_affect!(integrator, alg::SingleFactorizeManifoldProjection, u, 
         return
     end
     if !SciMLBase.successful_retcode(sol.retcode)
-        SciMLBase.terminate!(integrator, sol.retcode)
+        SciMLBase.terminate!(integrator, ReturnCode.ConvergenceFailure)
         return
     end
     copyto!(integrator.u, u .+ sol.u * J)
@@ -153,22 +154,16 @@ function SciMLBase.__solve(prob::NonlinearProblem, alg::SingleFactorizeNewtonRap
     λ = copy(prob.u0)
     T = eltype(λ)
 
-    @show T
-
     # Initial λ is assumed to be zero
-    J = if prob.f.jac === nothing
-        batched_jacobian(alg.jacobian_ad, prob.f, λ, prob.p)
-    else
-        _wrap_batched_array(prob.f.jac(λ, prob.p))
-    end
-
+    J = alg.approx_jac(λ, prob.p)
+    # J = ForwardDiff.jacobian(x -> prob.f(x, prob.p), λ)
     JJᵀ_fact = cholesky!(J * J')
 
     abstol = abstol === nothing ? real(oneunit(T)) * (eps(real(one(T))))^(4 // 5) : abstol
 
     internal_solve_failed = true
     fλ = prob.f(λ, prob.p)
-    for _ in 1:maxiters
+    for i in 1:maxiters
         if maximum(abs, fλ) < abstol
             internal_solve_failed = false
             break
@@ -198,4 +193,85 @@ end
 function SingleFactorizeManifoldProjection(
         g; no_param_gradient::Val{PG}=Val(true), kwargs...) where {PG}
     return SingleFactorizeManifoldProjection{PG}(g; kwargs...)
+end
+
+# More Robust but expensive projection
+@concrete struct RobustManifoldProjection{noparamgrad} <:
+                 AbstractManifoldProjectionAlgorithm{noparamgrad}
+    g
+    jacobian_ad
+    manifold_jacobian
+    kwargs
+end
+
+function RobustManifoldProjection{PG}(g; jacobian_ad=AutoForwardDiff(),
+        manifold_jacobian=nothing, save=true, kwargs...) where {PG}
+    affect! = RobustManifoldProjection{PG}(g, jacobian_ad, manifold_jacobian, kwargs)
+    condition = (u, t, integrator) -> true
+    return DiscreteCallback(condition, affect!; save_positions=(false, save))
+end
+
+function RobustManifoldProjection(
+        g; no_param_gradient::Val{PG}=Val(true), kwargs...) where {PG}
+    return RobustManifoldProjection{PG}(g; kwargs...)
+end
+
+function perform_affect!(integrator, alg::RobustManifoldProjection, u, p, t)
+    # ReverseDiff is un-reliable with array structure propagation
+    p_ax = ComponentArrays.getaxes(p)
+    p_data = ComponentArrays.getdata(p)
+    u_size, u_len, p_len = size(u), length(u), length(p)
+
+    @assert ndims(u) == 2
+    @assert alg.manifold_jacobian !== nothing "Not implemented other case"
+
+    fetch_up = @closure up -> begin
+        u_ = reshape(@view(up[1:u_len]), u_size)
+        p_ = ComponentArray(@view(up[(u_len + 1):(u_len + p_len)]), p_ax)
+        return u_, p_
+    end
+
+    fetch_zλ = @closure zλ -> begin
+        z_ = reshape(@view(zλ[1:u_size[1], :]), u_size)
+        λ_ = reshape(@view(zλ[(u_size[1] + 1):end, :]), :, u_size[2])
+        return z_, λ_
+    end
+
+    f = @closure (zλ, up) -> begin
+        u_, p_ = fetch_up(up)
+        z_, λ_ = fetch_zλ(zλ)
+
+        # TODO: use VJP here
+        J = _wrap_batched_array(alg.manifold_jacobian(z_, p, t))
+        z_resid = z_ .- u_ .- λ_ * J
+        g_resid = alg.g(z_, p_, t)
+        resid = vcat(z_resid, g_resid)
+
+        return resid
+    end
+
+    up = vcat(vec(u), p_data)
+
+    λ = CRC.@ignore_derivatives begin
+        fill!(alg.g(u, p, t), false)
+    end
+    # TODO: batched problems
+    internal_prob = NonlinearProblem(NonlinearFunction{false}(f), vcat(u, λ), up)
+    internal_alg = SimpleNonlinearSolve.SimpleNewtonRaphson(alg.jacobian_ad)
+    sol = solve(internal_prob, internal_alg; alg.kwargs...)
+
+    # Path to allow testing
+    integrator === nothing && return first(fetch_zλ(sol.u))
+
+    if !(sol isa SciMLBase.NonlinearSolution) # ReverseDiff so we know CPU
+        z = first(fetch_zλ(sol))
+        copyto!(integrator.u, z)
+        return
+    end
+    if !SciMLBase.successful_retcode(sol.retcode)
+        SciMLBase.terminate!(integrator, ReturnCode.ConvergenceFailure)
+        return
+    end
+    copyto!(integrator.u, first(fetch_zλ(sol.u)))
+    return
 end

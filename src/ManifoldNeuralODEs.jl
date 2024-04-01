@@ -23,6 +23,7 @@ import PrecompileTools: @recompile_invalidations
     using SimpleNonlinearSolve: SimpleNonlinearSolve, AbstractSimpleNonlinearSolveAlgorithm
     using Statistics: mean
     using Setfield: @set, @set!
+    using Zygote: Zygote  # Keep this for testing. Remove it before release
 end
 
 const CRC = ChainRulesCore
