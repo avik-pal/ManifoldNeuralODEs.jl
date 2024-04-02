@@ -42,14 +42,15 @@ u0_train_generator = initial_conditions(2, Float64)  # For High Accuracy
 u0_train = Float32.(u0_train_generator)
 H₀ = hamiltonian(u0_train_generator)
 period = maximum(@. 2π * (2 * abs(H₀))^(-3 / 2))  # We want one full period for each trajectory
-const tsteps = 0.0:1.0:(2period)
+const tsteps = Float32.(collect(0.0:1.0:(2period)))
 
 # Generate Training Data
 cb_generator = SimpleManifoldProjection(
     (u, p, t) -> constraints(u, p, t) .- constraints(u0_train_generator, p, t);
     save=false, abstol=1e-12, reltol=1e-12)
 prob_generator = ODEProblem(two_body_dynamics, u0_train_generator, extrema(tsteps))
-sol_train_high_accuracy = solve(prob_generator, Vern9(); callback=cb_generator)
+sol_train_high_accuracy = solve(
+    prob_generator, Vern9(); callback=cb_generator, saveat=tsteps, tstops=tsteps)
 
 target_points = map(Base.Fix1(broadcast, Float32), sol_train_high_accuracy(tsteps).u)
 
@@ -81,10 +82,10 @@ plot_trajectories(sol_train_high_accuracy, "Ground Truth"; N=16, tsteps=0.0:0.01
 
 # Training Helpers
 function loss_neuralode_no_penalty(model, u0, target, ps, st)
-    # preds, loss_ms = ManifoldNeuralODEs.multiple_shooting(
-    #     model, ps, st, target, tsteps; n_shoots=3, λ=100.0f0)
-    loss_ms = eltype(u0)(0)
-    preds = first(model(u0, ps, st)).u
+    preds, loss_ms = ManifoldNeuralODEs.multiple_shooting(
+        model, ps, st, target, tsteps; n_shoots=5, λ=100.0f0)
+    # loss_ms = eltype(u0)(0)
+    # preds = first(model(u0, ps, st)).u
     loss = 0.0f0
     for i in eachindex(preds)
         loss += mean(abs2, preds[i] .- target[i])
@@ -167,10 +168,9 @@ ps_snode = train_model(
     snode, "Stabilized NeuralODE", rng, u0_train, target_points; node_test=snode_test)
 
 ## 4. Manifold Projected Neural ODE
-mnode = ManifoldProjectedNeuralODE(
-    model, constraints, Float32.(prob_generator.tspan), Tsit5();
-    abstol=1e-3, reltol=1e-3, saveat=tsteps, tstops=tsteps,
-    sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP()),
+mnode = ManifoldProjectedNeuralODE(model, constraints, Float32.(prob_generator.tspan),
+    Tsit5(); abstol=1e-3, reltol=1e-3, saveat=tsteps,
+    sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
     manifold_jacobian=constraints_jacobian, verbose=true,
     projection_alg=ManifoldNeuralODEs.RobustManifoldProjection{false},
     projection_kwargs=(; abstol=1e-3, reltol=1e-3))

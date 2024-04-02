@@ -117,7 +117,7 @@ end
 
 const target_tspan = (0.0f0, 100.0f0)
 
-## 1. Vanilla Neural ODE
+## 1. Vanilla Neural ODE -- 161s
 node = NeuralODE(model, Float32.(prob.tspan), Tsit5(); abstol=1e-3, reltol=1e-3,
     saveat=tsteps, sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
 node_test = NeuralODE(model, target_tspan, Tsit5(); abstol=1e-6, reltol=1e-3)
@@ -133,7 +133,7 @@ hnode_test = NeuralHamiltonianODE(
 ps_hnode = train_model(
     hnode, "Hamiltonian NeuralODE", rng, u0, target_points; node_test=hnode_test)
 
-## 3. Stabilized
+## 3. Stabilized -- 318.634115s
 snode = StabilizedNeuralODE(
     model, g, 1.0f0, Float32.(prob.tspan), Tsit5(); manifold_jacobian=g_jac,
     sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()), abstol=1e-3, reltol=1e-3)
@@ -142,7 +142,7 @@ snode_test = StabilizedNeuralODE(
 ps_snode = train_model(
     snode, "Stabilized NeuralODE", rng, u0, target_points; node_test=snode_test)
 
-## 4. Manifold Projected Neural ODE
+## 4. Manifold Projected Neural ODE -- 217s
 mnode = ManifoldProjectedNeuralODE(
     model, g, Float32.(prob.tspan), Tsit5(); abstol=1e-3, reltol=1e-3,
     saveat=tsteps, sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP()),
@@ -153,12 +153,12 @@ mnode_test = ManifoldProjectedNeuralODE(
 ps_mnode = train_model(
     mnode, "Manifold Projected NeuralODE", rng, u0, target_points; node_test=mnode_test)
 
-## 4. Manifold Projected Neural ODE -- V2
+## 4. Manifold Projected Neural ODE -- V2 -- 295s
 mnode2 = ManifoldProjectedNeuralODE(
     model, g, Float32.(prob.tspan), Tsit5(); abstol=1e-3, reltol=1e-3, saveat=tsteps,
     sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP()), manifold_jacobian=g_jac,
     projection_alg=ManifoldNeuralODEs.RobustManifoldProjection{false},
-    tstops=tsteps, verbose=true, projection_kwargs=(; abstol=1e-5, reltol=1e-5))
+    verbose=true, projection_kwargs=(; abstol=1e-5, reltol=1e-5))
 mnode2_test = ManifoldProjectedNeuralODE(
     model, g, target_tspan, Tsit5(); abstol=1e-6, reltol=1e-3,
     projection_kwargs=(; abstol=1e-5, reltol=1e-5))
