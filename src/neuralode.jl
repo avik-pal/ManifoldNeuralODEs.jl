@@ -64,7 +64,8 @@ function (node::StabilizedNeuralODE{G})(x::AbstractArray{T, N}, ps, st) where {G
     u0 = node.augment_dim === nothing ? x :
          cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
 
-    g = @closure (u, p, t) -> node.g(u, p, t) .- node.g(x, p, t)
+    init_g = node.g(u0, first(node.tspan))
+    g = @closure (u, t) -> node.g(u, t) .- init_g
 
     ff = StabilizedODEFunction(ODEFunction{false}(dudt), g, node.γ; node.augment_dim,
         node.manifold_jacobian, node.jacobian_ad)
@@ -96,7 +97,7 @@ function ManifoldProjectedNeuralODE(model, g::G, tspan, args...;
         callback=nothing, sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()),
         augment_dim=nothing, kwargs...) where {G, PAlg}
     cb_proj = @closure g -> PAlg(
-        g; jacobian_ad, manifold_jacobian, save=false, projection_kwargs...)
+        g; manifold_jacobian, save=false, jacobian_ad, projection_kwargs...)
     cb_fn = callback === nothing ? cb_proj :
             @closure g -> SciMLBase.CallbackSet(callback, cb_proj(g))
     return ManifoldProjectedNeuralODE{_no_param_gradient(PAlg)}(
@@ -114,11 +115,8 @@ function (node::ManifoldProjectedNeuralODE{PG, G, C})(
     u0 = node.augment_dim === nothing ? x :
          cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
 
-    # Use the initial condition to only get the initial manifold value and don't propagate
-    # the gradient through the initial condition
-    # TODO: Maybe we need to do it for the other AD backends as well?
-    x_ = eltype(x) <: ForwardDiff.Dual ? ForwardDiff.value.(x) : x
-    g = @closure (u, p, t) -> node.g(u, p, t) .- node.g(x_, p, t)
+    init_g = node.g(u0, first(node.tspan))
+    g = @closure (u, t) -> node.g(u, t) .- init_g
 
     prob = ODEProblem(ff, u0, node.tspan, ps; callback=node.callback_fn(g), node.kwargs...)
 

@@ -56,14 +56,12 @@ include("neuralode.jl")
 include("ode_functions.jl")
 include("projection_algs.jl")
 include("utils.jl")
-include("sensitivity.jl")
 include("multiple_shooting.jl")
 
 export NeuralODE
 export StabilizedODEFunction, StabilizedNeuralODE
 export HamiltonianNN, NeuralHamiltonianODE
-export SingleFactorizeManifoldProjection, SimpleManifoldProjection,
-       ManifoldGradientFreeAdjoint
+export SingleFactorizeManifoldProjection, SimpleManifoldProjection, RobustManifoldProjection
 export ManifoldProjectedNeuralODE
 
 end
