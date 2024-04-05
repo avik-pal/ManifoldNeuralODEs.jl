@@ -5,6 +5,7 @@ version = "0.1.0"
 
 [deps]
 BatchedRoutines = "9f23cb35-a703-4484-980e-aee92033c054"
+ConcreteStructs = "2569d6c7-a4a2-43d3-a901-331e8e4be471"
 FastClosures = "9aa1b823-49e4-5ca5-8b0f-3971ec8bab6a"
 MLUtils = "f1d291b0-491e-4a28-83b9-f70985020b54"
 Optimisers = "3bd65402-5787-11e9-1adc-39752487f4e2"
