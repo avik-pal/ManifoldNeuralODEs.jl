@@ -1,4 +1,4 @@
-module ManifoldNeuralODEExperiments
+module ManifoldNeuralODEsExperiments
 
 using BatchedRoutines: BatchedRoutines, UniformBlockDiagonalOperator
 using ConcreteStructs: @concrete
@@ -6,6 +6,22 @@ using FastClosures: @closure
 using MLUtils: fill_like, zeros_like
 using Random: AbstractRNG
 using StableRNGs: StableRNG
+
+using Lux: Lux, StatefulLuxLayer
+using ManifoldNeuralODEs: ManifoldNeuralODEs, multiple_shooting
+using ComponentArrays: ComponentArray
+
+using Optimization: Optimization, OptimizationFunction, OptimizationProblem
+using OptimizationOptimisers: Optimisers
+using OptimizationOptimJL: Optim
+using Zygote: Zygote
+
+using Dates: now
+using LinearAlgebra: LinearAlgebra
+using Printf: @printf
+using Statistics: mean, median, var
+
+using CairoMakie: CairoMakie, Figure, Axis, @L_str
 
 abstract type AbstractDynamicalSystem{T} <: Function end
 
@@ -44,7 +60,15 @@ include("systems/rigid_body.jl")
 include("systems/robot_arm.jl")
 include("systems/two_body_problem.jl")
 
+include("train.jl")
+
+include("plotting.jl")
+
 export ProblemSetup, nn_input
 export RobotArm
+
+export train_model
+
+export plot_trajectory
 
 end

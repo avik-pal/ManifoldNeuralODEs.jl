@@ -1,0 +1,186 @@
+function init_callback(print_freq, timer, iter, plotting_callback,
+        scheduler, threshold, doplot, tprev, name, mode)
+    return (state, loss, loss_main, loss_ms, override_timer=nothing) -> begin
+        t1 = time()
+        if state.iter < 0 || state.iter % print_freq == 1
+            time_elapsed = ifelse(
+                override_timer === nothing, time() - timer[] + tprev[], override_timer)
+            @printf "%25s\t%18s\tTotal Iter: %05d\tCur. Iter: %05d\tLoss: %12g\tLoss MS: %12g\tTime Elapsed: %6fs\n" name mode iter[] state.iter loss_main loss_ms time_elapsed
+            plotting_callback(state, loss, loss_main, loss_ms; doplot, iter)
+        end
+        if state.original isa NamedTuple ||
+           state.original isa Optimisers.Leaf && scheduler !== nothing
+            Optimisers.adjust!(state.original, scheduler(state.iter))
+        end
+        timer[] -= (time() - t1)
+        iter[] += 1
+        threshold === nothing && return false
+        return loss ≤ threshold
+    end
+end
+
+# TODO: Validation
+function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print_freq=10,
+        doplot=true, ps_resume=nothing, single_shooting_threshold=nothing,
+        multiple_shooting_threshold=single_shooting_threshold,
+        n_shoots::Int=3, multiple_shooting_factor=100,
+        multiple_shooting_maxiters=(250, 0), single_shooting_maxiters=(1000, 250),
+        optimisers_solver=(Optimisers.Adam(0.001), Optimisers.Adam(0.001)),
+        optimisers_scheduler=(nothing, nothing),
+        optim_solver=(Optim.LBFGS(), Optim.LBFGS()),
+        plotting_callback=nothing, st_fixed_type=Val(true), constraints=nothing, # Used only for plotting
+        model_test=nothing, test_tsteps=nothing, eltype_fn::EF=Lux.f64) where {EF}
+    if length(name) > 0
+        @printf "[%s] Training %s.\n" string(now()) name
+    end
+
+    ps, st = Lux.setup(rng, model) |> eltype_fn
+    model_st = StatefulLuxLayer(model, nothing, st; st_fixed_type)
+    if ps_resume === nothing
+        ps = ComponentArray(ps)
+    else
+        @printf "[%s] Resuming Training.\n" string(now())
+        ps = ComponentArray(ps_resume) |> eltype_fn
+    end
+
+    model_st(u0, ps)
+    @printf "[%s] Forward Pass Warmup Completed.\n" string(now())
+
+    if plotting_callback === nothing
+        if model_test !== nothing && test_tsteps !== nothing
+            plotting_callback = (state, loss, loss_main, loss_ms; doplot, iter) -> begin
+                if doplot
+                    if st_fixed_type === Val(true)
+                        sol = first(model_test(u0, state.u, model_st.st))
+                    else
+                        sol = first(model_test(u0, state.u, model_st.st_any))
+                    end
+                    display(plot_trajectory(
+                        test_tsteps, sol, name; N=4, training_data=(target, tsteps),
+                        train_end=last(tsteps), constraints))
+                end
+            end
+        else
+            plotting_callback = (args...; kwargs...) -> nothing
+        end
+    end
+
+    # Training with Mutliple Shooting
+    opt_node_ms = @closure (ps, _) -> loss_neuralode_multiple_shooting(
+        model_st, u0, target, ps; tsteps, n_shoots, λ=multiple_shooting_factor)
+    opt_f = OptimizationFunction(opt_node_ms, Optimization.AutoZygote())
+    opt_prob = OptimizationProblem(opt_f, ps, nothing)
+
+    Zygote.gradient(first ∘ opt_node_ms, ps, nothing)
+    @printf "[%s] Gradient Computation Warmup for Multiple Shooting Completed.\n" string(now())
+
+    timer = Ref(0.0)
+    iter = Ref(0)
+    tprev = Ref(0.0)
+    cb_ms = init_callback(
+        print_freq, timer, iter, plotting_callback, optimisers_scheduler[1],
+        multiple_shooting_threshold, doplot, tprev, name, "Multiple Shooting")
+
+    @printf "[%s] Multiple Shooting Training Started.\n\n" string(now())
+
+    timer[] = time()
+    opt_result = Optimization.solve(opt_prob, first(optimisers_solver); callback=cb_ms,
+        maxiters=multiple_shooting_maxiters[1])
+    timer[] = time() - timer[]
+    ps = opt_result.u
+
+    if iter[] < multiple_shooting_maxiters[1]
+        @printf "\n[%s] Multiple Shooting Training Completed. Converged to below threshold.\n\n" string(now())
+    else
+        if !iszero(multiple_shooting_maxiters[2])
+            opt_prob = OptimizationProblem(opt_f, ps, nothing)
+            # Train using Optim.jl
+            tprev[] = timer[]
+            timer[] = time()
+            opt_result = Optimization.solve(opt_prob, first(optim_solver); callback=cb_ms,
+                maxiters=multiple_shooting_maxiters[2])
+            timer[] = time() - timer[] + tprev[]
+            ps = opt_result.u
+        end
+
+        if iter[] - multiple_shooting_maxiters[1] < multiple_shooting_maxiters[2]
+            @printf "\n[%s] Multiple Shooting Training Completed.\n\n" string(now())
+        else
+            @printf "\n[%s] Multiple Shooting Training Completed. Maxiters reached.\n\n" string(now())
+        end
+    end
+    cb_ms((; original=nothing, u=ps, iter=-1), opt_node_ms(ps, nothing)..., timer[])
+    println()
+
+    # Training with Single Shooting
+    opt_node = @closure (ps, _) -> loss_neuralode(model_st, u0, target, ps)
+    opt_f = OptimizationFunction(opt_node, Optimization.AutoZygote())
+    opt_prob = OptimizationProblem(opt_f, ps, nothing)
+
+    Zygote.gradient(first ∘ opt_node, ps, nothing)
+    @printf "[%s] Gradient Computation Warmup for Single Shooting Completed.\n" string(now())
+
+    cb_ss = init_callback(
+        print_freq, timer, iter, plotting_callback, optimisers_scheduler[2],
+        single_shooting_threshold, doplot, tprev, name, "Single Shooting")
+
+    @printf "[%s] Single Shooting Training Started.\n\n" string(now())
+
+    tprev[] = timer[]
+    timer[] = time()
+    opt_result = Optimization.solve(opt_prob, last(optimisers_solver); callback=cb_ss,
+        maxiters=single_shooting_maxiters[1])
+    timer[] = time() - timer[] + tprev[]
+    ps = opt_result.u
+
+    if iter[] <
+       single_shooting_maxiters[1] +
+       multiple_shooting_maxiters[1] +
+       multiple_shooting_maxiters[2]
+        @printf "\n[%s] Single Shooting Training Completed. Converged to below threshold.\n\n" string(now())
+    else
+        if !iszero(single_shooting_maxiters[2])
+            opt_prob = OptimizationProblem(opt_f, ps, nothing)
+            tprev[] = timer[]
+            timer[] = time()
+            opt_result = Optimization.solve(opt_prob, last(optim_solver); callback=cb_ss,
+                maxiters=single_shooting_maxiters[2])
+            timer[] = time() - timer[] + tprev[]
+            ps = opt_result.u
+        end
+
+        if iter[] - single_shooting_maxiters[1] < single_shooting_maxiters[2]
+            @printf "\n[%s] Single Shooting Training Completed.\n\n" string(now())
+        else
+            @printf "\n[%s] Single Shooting Training Completed. Maxiters reached.\n\n" string(now())
+        end
+    end
+    cb_ss((; original=nothing, u=ps, iter=-1), opt_node(ps, nothing)..., timer[])
+    println()
+
+    if st_fixed_type === Val(true)
+        return StatefulLuxLayer(model, ps, model_st.st_any; st_fixed_type)
+    else
+        return StatefulLuxLayer(model, ps, model_st.st; st_fixed_type)
+    end
+end
+
+function loss_neuralode_multiple_shooting(model, u0, target, ps; tsteps, n_shoots=3, λ=100)
+    preds, loss_ms = multiple_shooting(model, ps, target, tsteps; n_shoots, λ=eltype(u0)(λ))
+    loss = eltype(u0)(0)
+    for i in eachindex(preds)
+        loss += mean(abs2, preds[i] .- target[i])
+    end
+    loss /= length(preds)
+    return loss + loss_ms, loss, loss_ms
+end
+
+function loss_neuralode(model, u0, target, ps)
+    preds = model(u0, ps).u
+    loss = eltype(u0)(0)
+    for i in eachindex(preds)
+        loss += mean(abs2, preds[i] .- target[i])
+    end
+    loss /= length(preds)
+    return loss, loss, zero(eltype(u0))
+end
