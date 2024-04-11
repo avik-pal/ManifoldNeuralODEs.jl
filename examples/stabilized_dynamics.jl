@@ -23,12 +23,13 @@ sol_true = solve(prob, Vern7(); callback=cb, saveat=0.1)
 tsteps = sol_true.t
 target_points = sol_true(tsteps).u
 target_tspan = (0.0, 100.0)
+test_tsteps = first(target_tspan):0.01:last(target_tspan)
 
 plot_trajectory(
     tsteps, sol_true, "Ground Truth"; N=4, training_data=(target_points, tsteps))
 
-n_hidden = 6
-hidden_dims = 32
+n_hidden = 3
+hidden_dims = 128
 
 model = Chain(Dense(2 => hidden_dims, tanh),
     [Dense(hidden_dims, hidden_dims, tanh) for _ in 1:(n_hidden - 1)]...,
@@ -40,53 +41,50 @@ hnn_model = Chain(Dense(2 => hidden_dims, tanh),
     [Dense(hidden_dims, hidden_dims, tanh) for _ in 1:(n_hidden - 1)]...,
     Dense(hidden_dims => 1))
 
-## 1. Vanilla Neural ODE -- 433s
+## 1. Vanilla Neural ODE -- 290.57s
 node = NeuralODE(smodel, prob.tspan, Tsit5(); abstol=1e-3, reltol=1e-3, saveat=tsteps,
     sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)))
-node_test = NeuralODE(smodel, target_tspan, Tsit5(); abstol=1e-6, reltol=1e-3)
+node_test = NeuralODE(
+    smodel, target_tspan, Tsit5(); tstops=test_tsteps, abstol=1e-6, reltol=1e-3)
 
 trained_node = train_model(
-    node, Xoshiro(0), u0, target_points, tsteps; model_test=node_test,
-    test_tsteps=first(target_tspan):0.01:last(target_tspan),
-    name="Vanilla NODE", single_shooting_threshold=1e-7, print_freq=50)
+    node, Xoshiro(0), u0, target_points, tsteps; model_test=node_test, test_tsteps,
+    name="Vanilla NODE", single_shooting_threshold=1e-7, print_freq=10, constraints=g)
 
 ## 2. Hamiltonian Neural ODE
 hnode = NeuralHamiltonianODE(
     hnn_model, prob.tspan, Tsit5(); abstol=1e-3, reltol=1e-3, saveat=tsteps,
     sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)))
 hnode_test = NeuralHamiltonianODE(
-    hnn_model, target_tspan, Tsit5(); abstol=1e-6, reltol=1e-3)
+    hnn_model, target_tspan, Tsit5(); tstops=test_tsteps, abstol=1e-6, reltol=1e-3)
 
 trained_hnode = train_model(
-    hnode, Xoshiro(0), u0, target_points, tsteps; model_test=hnode_test,
-    test_tsteps=first(target_tspan):0.01:last(target_tspan),
-    name="Hamiltonian NODE", single_shooting_threshold=1e-7, print_freq=50)
+    hnode, Xoshiro(0), u0, target_points, tsteps; model_test=hnode_test, test_tsteps,
+    name="Hamiltonian NODE", single_shooting_threshold=1e-7, print_freq=10, constraints=g)
 
 ## 3. Stabilized
 snode = StabilizedNeuralODE(smodel, g, 1.0, prob.tspan, Tsit5(); manifold_jacobian=g_jac,
-    sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
+    sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)), saveat=tsteps,
     abstol=1e-3, reltol=1e-3)
 snode_test = StabilizedNeuralODE(
-    smodel, g, 1.0, target_tspan, Tsit5(); abstol=1e-6, reltol=1e-3)
+    smodel, g, 1.0, target_tspan, Tsit5(); tstops=test_tsteps, abstol=1e-6, reltol=1e-3)
 
 trained_snode = train_model(
-    snode, Xoshiro(0), u0, target_points, tsteps; model_test=snode_test,
-    test_tsteps=first(target_tspan):0.01:last(target_tspan),
-    name="Stabilized NODE", single_shooting_threshold=1e-7, print_freq=50)
+    snode, Xoshiro(0), u0, target_points, tsteps; model_test=snode_test, test_tsteps,
+    name="Stabilized NODE", single_shooting_threshold=1e-7, print_freq=10, constraints=g)
 
-## 4. Manifold Projected Neural ODE -- 460s
+## 4. Manifold Projected Neural ODE
 mnode = ManifoldProjectedNeuralODE(
     smodel, g, prob.tspan, Tsit5(); abstol=1e-3, reltol=1e-3, saveat=tsteps,
     sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)),
     manifold_jacobian=g_jac, verbose=true, projection_kwargs=(; abstol=1e-5, reltol=1e-5))
 mnode_test = ManifoldProjectedNeuralODE(
-    smodel, g, target_tspan, Tsit5(); abstol=1e-6, reltol=1e-3,
-    projection_kwargs=(; abstol=1e-5, reltol=1e-5))
+    smodel, g, target_tspan, Tsit5(); tstops=test_tsteps, abstol=1e-6,
+    reltol=1e-3, projection_kwargs=(; abstol=1e-5, reltol=1e-5))
 
-trained_mnode = train_model(
-    mnode, Xoshiro(0), u0, target_points, tsteps; model_test=mnode_test,
-    test_tsteps=first(target_tspan):0.01:last(target_tspan),
-    name="Manifold Projected NODE", single_shooting_threshold=1e-7, print_freq=50)
+trained_mnode = train_model(mnode, Xoshiro(0), u0, target_points, tsteps;
+    model_test=mnode_test, test_tsteps, name="Manifold Projected NODE",
+    single_shooting_threshold=1e-7, print_freq=10, constraints=g)
 
 ## 4. Manifold Projected Neural ODE -- V2
 # mnode2 = ManifoldProjectedNeuralODE(model, g, prob.tspan,
@@ -101,5 +99,5 @@ trained_mnode = train_model(
 
 # trained_mnode2 = train_model(
 #     mnode2, Xoshiro(0), u0, target_points, tsteps; model_test=mnode2_test,
-#     test_tsteps=first(target_tspan):0.01:last(target_tspan),
-#     name="Manifold Projected NODE V2", single_shooting_threshold=1e-7, print_freq=50)
+#     test_tsteps=test_tsteps,
+#     name="Manifold Projected NODE V2", single_shooting_threshold=1e-7, print_freq=10)

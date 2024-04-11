@@ -1,18 +1,22 @@
 function init_callback(print_freq, timer, iter, plotting_callback,
         scheduler, threshold, doplot, tprev, name, mode)
+    prev_timer = Ref(0.0)
     return (state, loss, loss_main, loss_ms, override_timer=nothing) -> begin
         t1 = time()
         if state.iter < 0 || state.iter % print_freq == 1
             time_elapsed = ifelse(
                 override_timer === nothing, time() - timer[] + tprev[], override_timer)
-            @printf "%25s\t%18s\tTotal Iter: %05d\tCur. Iter: %05d\tLoss: %12g\tLoss MS: %12g\tTime Elapsed: %6fs\n" name mode iter[] state.iter loss_main loss_ms time_elapsed
+            @printf "%25s\t%18s\tTotal Iter: %05d\tCur. Iter: %05d\tLoss: %12g\tLoss MS: %12g\tTime Elapsed: %12fs  \tTime Per Iteration: %12.10fs\n" name mode iter[] state.iter loss_main loss_ms time_elapsed ((time_elapsed -
+                                                                                                                                                                                                                   prev_timer[])/min(
+                iter[] + 1, print_freq))
+            override_timer === nothing && (prev_timer[] = time_elapsed)
             plotting_callback(state, loss, loss_main, loss_ms; doplot, iter)
         end
         if state.original isa NamedTuple ||
            state.original isa Optimisers.Leaf && scheduler !== nothing
             Optimisers.adjust!(state.original, scheduler(state.iter))
         end
-        timer[] -= (time() - t1)
+        timer[] += (time() - t1)
         iter[] += 1
         threshold === nothing && return false
         return loss ≤ threshold
@@ -24,12 +28,14 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
         doplot=true, ps_resume=nothing, single_shooting_threshold=nothing,
         multiple_shooting_threshold=single_shooting_threshold,
         n_shoots::Int=3, multiple_shooting_factor=100,
-        multiple_shooting_maxiters=(250, 0), single_shooting_maxiters=(1000, 250),
+        multiple_shooting_maxiters=(250, 0), single_shooting_maxiters=(750, 50),
         optimisers_solver=(Optimisers.Adam(0.001), Optimisers.Adam(0.001)),
         optimisers_scheduler=(nothing, nothing),
         optim_solver=(Optim.LBFGS(), Optim.LBFGS()),
-        plotting_callback=nothing, st_fixed_type=Val(true), constraints=nothing, # Used only for plotting
-        model_test=nothing, test_tsteps=nothing, eltype_fn::EF=Lux.f64) where {EF}
+        plotting_callback=nothing, st_fixed_type=Val(true),
+        constraints=nothing, # Used only for plotting
+        model_test=nothing, test_tsteps=nothing,
+        eltype_fn::EF=Lux.f64, reinit_params::RP=(rng, x) -> x) where {EF, RP}
     if length(name) > 0
         @printf "[%s] Training %s.\n" string(now()) name
     end
@@ -41,6 +47,16 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
     else
         @printf "[%s] Resuming Training.\n" string(now())
         ps = ComponentArray(ps_resume) |> eltype_fn
+    end
+    ps = reinit_params(rng, ps)
+
+    @printf "[%s] Training Setup:\n" string(now())
+    @printf "[%s] \t %20s => %s\n" string(now()) "# Parameters" length(ps)
+    if hasfield(typeof(model), :kwargs)
+        for (k, v) in pairs(model.kwargs)
+            @printf "[%s] \t %20s => %s\n" string(now()) k sprint(
+                show, v; context=(:compact => true, :limit => true))
+        end
     end
 
     model_st(u0, ps)
@@ -55,8 +71,9 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
                     else
                         sol = first(model_test(u0, state.u, model_st.st_any))
                     end
+                    name_ = name * " (Iteration: $(iter[]))"
                     display(plot_trajectory(
-                        test_tsteps, sol, name; N=4, training_data=(target, tsteps),
+                        test_tsteps, sol, name_; N=4, training_data=(target, tsteps),
                         train_end=last(tsteps), constraints))
                 end
             end

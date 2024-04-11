@@ -26,7 +26,6 @@ end
 
     failed = any(i -> length(sols[i]) != length(ranges[i]), 1:length(ranges))
     if failed
-        @show failed, length.(sols), length.(ranges)
         z0 = zero(first(target))
         predictions = mapreduce(
             ((i, sol),) -> begin

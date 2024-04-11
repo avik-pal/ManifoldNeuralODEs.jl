@@ -1,6 +1,7 @@
 using BatchedRoutines, Lux, ManifoldNeuralODEs, Random, SciMLSensitivity, StableRNGs,
-      ManifoldNeuralODEsExperiments, OrdinaryDiffEq, ParameterSchedulers, Optimisers
+      ManifoldNeuralODEsExperiments, OrdinaryDiffEq, ParameterSchedulers, Optimisers, Optim
 using SimpleChains: static
+using LineSearches: BackTracking
 
 rng = StableRNG(0)
 
@@ -19,7 +20,7 @@ function hamiltonian(u::AbstractMatrix{T}) where {T}
 end
 
 function initial_conditions(N::Int, ::Type{T}=Float32) where {T}
-    e = 1 // 2 .+ rand(rng, T, N) ./ 5  # eccentricity drawn from [0.5, 0.7]
+    e = (1 // 2) .+ (rand(rng, T, N) ./ 5)  # eccentricity drawn from [0.5, 0.7]
     return (stack((1 .- e, zeros(T, N), zeros(T, N), sqrt.((1 .+ e) ./ (1 .- e))); dims=1))
 end
 
@@ -37,7 +38,7 @@ u0_train_generator = initial_conditions(40, Float64)  # For High Accuracy
 u0_train = u0_train_generator
 H₀ = hamiltonian(u0_train_generator)
 period = maximum(@. 2π * (2 * abs(H₀))^(-3 / 2))  # We want one full period for each trajectory
-tsteps = collect(0.0:0.1:(period))
+tsteps = collect(0.0:0.1:(2period))
 last(tsteps) < period && push!(tsteps, period)
 
 # Generate Training Data
@@ -50,26 +51,25 @@ sol_train_high_accuracy = solve(
 
 target_points = sol_train_high_accuracy(tsteps).u
 target_tspan = (0.0, 100)
-test_tsteps = first(target_tspan):0.01:last(target_tspan)
+test_tsteps = first(target_tspan):0.1:last(target_tspan)
 
 sol_train_high_accuracy2 = solve(remake(prob_generator; tspan=target_tspan), Vern9();
     tstops=test_tsteps, saveat=test_tsteps, callback=cb_generator)
 
-plot_trajectory(
-    first(target_tspan):0.01:(last(target_tspan)), sol_train_high_accuracy2, "Ground Truth";
-    N=12, training_data=(target_points, tsteps), constraints, train_end=last(tsteps))
+plot_trajectory(test_tsteps, sol_train_high_accuracy2, "Ground Truth"; N=12,
+    training_data=(target_points, tsteps), constraints, train_end=last(tsteps))
 
 n_hidden = 3
 hidden_dims = 128
 
-model = Chain(Dense(4 => hidden_dims, gelu),
-    [Dense(hidden_dims, hidden_dims, gelu) for _ in 1:(n_hidden - 1)]...,
+model = Chain(Dense(4 => hidden_dims, tanh),
+    [Dense(hidden_dims, hidden_dims, tanh) for _ in 1:(n_hidden - 1)]...,
     Dense(hidden_dims => 4))
 
 smodel = ToSimpleChainsAdaptor((static(4),), true)(model)
 
-hnn_model = Chain(Dense(4 => hidden_dims, gelu),
-    [Dense(hidden_dims, hidden_dims, gelu) for _ in 1:(n_hidden - 1)]...,
+hnn_model = Chain(Dense(4 => hidden_dims, tanh),
+    [Dense(hidden_dims, hidden_dims, tanh) for _ in 1:(n_hidden - 1)]...,
     Dense(hidden_dims => 1))
 
 start_lr = 1.0f-3
@@ -77,9 +77,12 @@ end_lr = 1.0f-5
 total_epochs = 1500
 lr_sched = Exp(start_lr, typeof(start_lr)((end_lr / start_lr)^(1 / (total_epochs - 1))))
 
-optimisers_scheduler = (nothing, lr_sched)
-optimisers_solver = (Optimisers.Adam(start_lr), Optimisers.Adam(start_lr))
-single_shooting_maxiters = (1500, 250)
+optimisers_scheduler = (lr_sched, nothing)
+optimisers_solver = (Optimisers.Adam(start_lr), Optimisers.Adam(1e-5))
+optim_solver = (
+    Optim.LBFGS(; linesearch=BackTracking()), Optim.LBFGS(; linesearch=BackTracking()))
+multiple_shooting_maxiters = (total_epochs, 50)
+single_shooting_maxiters = (total_epochs, 100)
 
 ## 1. Vanilla Neural ODE -- 1660s
 node = NeuralODE(model, extrema(tsteps), Tsit5(); abstol=1e-3, reltol=1e-3, saveat=tsteps,
@@ -90,7 +93,8 @@ node_test = NeuralODE(
 trained_node = train_model(
     node, Xoshiro(0), u0_train, target_points, tsteps; model_test=node_test,
     test_tsteps, name="Vanilla NODE", single_shooting_threshold=1e-7, print_freq=50,
-    optimisers_solver, optimisers_scheduler, single_shooting_maxiters, constraints)
+    optimisers_solver, optimisers_scheduler, single_shooting_maxiters,
+    constraints, multiple_shooting_maxiters, n_shoots=4)
 
 ## 2. Hamiltonian Neural ODE
 
@@ -104,9 +108,9 @@ snode_test = StabilizedNeuralODE(
 
 trained_snode = train_model(
     snode, Xoshiro(0), u0_train, target_points, tsteps; model_test=snode_test,
-    test_tsteps=first(target_tspan):0.01:last(target_tspan), name="Stabilized NODE",
-    single_shooting_threshold=1e-7, print_freq=50, optimisers_solver,
-    optimisers_scheduler, single_shooting_maxiters, constraints)
+    test_tsteps, name="Stabilized NODE", single_shooting_threshold=1e-7,
+    print_freq=50, optimisers_solver, optimisers_scheduler,
+    single_shooting_maxiters, constraints, multiple_shooting_maxiters)
 
 ## 4. Manifold Projected Neural ODE
 mnode = ManifoldProjectedNeuralODE(
@@ -120,6 +124,6 @@ mnode_test = ManifoldProjectedNeuralODE(
 
 trained_mnode = train_model(
     mnode, Xoshiro(0), u0_train, target_points, tsteps; model_test=mnode_test,
-    test_tsteps=first(target_tspan):0.01:last(target_tspan),
-    name="Manifold Projected NODE", single_shooting_threshold=1e-7, print_freq=50,
-    optimisers_solver, optimisers_scheduler, single_shooting_maxiters, constraints)
+    test_tsteps, name="Manifold Projected NODE", single_shooting_threshold=1e-7,
+    print_freq=50, optimisers_solver, optimisers_scheduler, optim_solver,
+    single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots=10)
