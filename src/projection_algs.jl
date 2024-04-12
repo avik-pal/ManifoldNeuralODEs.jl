@@ -35,7 +35,7 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, p, t)
 
     JJᵀ_fact = cholesky!(J * J')
 
-    f = @closure (λ, p) -> g(u .+ λ * J, p)
+    f = @closure (λ, p) -> g(u .+ J' * λ, p)
 
     abstol = haskey(proj.kwargs, :abstol) ? proj.kwargs[:abstol] :
              real(oneunit(T)) * (eps(real(one(T))))^(4 // 5)
@@ -58,7 +58,7 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, p, t)
 
     internal_solve_failed && SciMLBase.terminate!(integrator, ReturnCode.ConvergenceFailure)
 
-    u′ = u .+ λ * J
+    u′ = u .+ J' * λ
     copyto!(integrator.u, u′)
 end
 
@@ -108,8 +108,7 @@ function perform_affect!(integrator, alg::SingleFactorizeManifoldProjection, u, 
 
     f = @closure (λ, uJ) -> begin
         u_, J_ = fetch_uJ(uJ)
-        λ_ = reshape(λ, :, nbatches(J_))  # FIXME: Thanks ReverseDiff
-        X = alg.g(u_ .+ λ_ * J_, t)
+        X = alg.g(u_ .+ J_' * λ, t)
         return X
     end
 
@@ -126,18 +125,18 @@ function perform_affect!(integrator, alg::SingleFactorizeManifoldProjection, u, 
     sol = solve(internal_prob, internal_alg; alg.kwargs...)
 
     # Path to allow testing
-    integrator === nothing && return u .+ sol.u * J
+    integrator === nothing && return u .+ J' * sol.u
 
     if !(sol isa SciMLBase.NonlinearSolution) # ReverseDiff so we know CPU
         u_arr = Array(sol)
-        copyto!(integrator.u, u .+ u_arr * J)
+        copyto!(integrator.u, u .+ J' * u_arr)
         return
     end
     if !SciMLBase.successful_retcode(sol.retcode)
         SciMLBase.terminate!(integrator, ReturnCode.ConvergenceFailure)
         return
     end
-    copyto!(integrator.u, u .+ sol.u * J)
+    copyto!(integrator.u, u .+ J' * sol.u)
     return
 end
 
@@ -230,7 +229,7 @@ function perform_affect!(integrator, alg::RobustManifoldProjection, u, p, t)
 
         # TODO: use VJP here
         J = _wrap_batched_array(alg.manifold_jacobian(z_, t))
-        z_resid = z_ .- u_ .- λ_ * J
+        z_resid = z_ .- u_ .- J' * λ
         g_resid = alg.g(z_, t)
         resid = vcat(z_resid, g_resid)
 

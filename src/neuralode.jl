@@ -19,7 +19,10 @@ end
 function (node::NeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
     model = StatefulLuxLayer(node.model, nothing, st)
 
-    dudt(u, p, t) = model(u, p)
+    dudt = @closure (u, p, t) -> begin
+        ut = ArrayAndTime(u, t)
+        return model(ut, p).array
+    end
 
     ff = ODEFunction{false}(dudt)
 
@@ -59,7 +62,10 @@ end
 function (node::StabilizedNeuralODE{G})(x::AbstractArray{T, N}, ps, st) where {G, T, N}
     model = StatefulLuxLayer(node.model, nothing, st)
 
-    dudt(u, p, t) = model(u, p)
+    dudt = @closure (u, p, t) -> begin
+        ut = ArrayAndTime(u, t)
+        return model(ut, p).array
+    end
 
     u0 = node.augment_dim === nothing ? x :
          cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
@@ -108,7 +114,10 @@ function (node::ManifoldProjectedNeuralODE{PG, G, C})(
         x::AbstractArray{T, N}, ps, st) where {C, G, PG, T, N}
     model = StatefulLuxLayer(node.model, nothing, st)
 
-    dudt(u, p, t) = model(u, p)
+    dudt = @closure (u, p, t) -> begin
+        ut = ArrayAndTime(u, t)
+        return model(ut, p).array
+    end
 
     ff = ODEFunction{false}(dudt)
 

@@ -73,7 +73,7 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
                     end
                     name_ = name * " (Iteration: $(iter[]))"
                     display(plot_trajectory(
-                        test_tsteps, sol, name_; N=4, training_data=(target, tsteps),
+                        test_tsteps, sol, name_; N=3, training_data=(target, tsteps),
                         train_end=last(tsteps), constraints))
                 end
             end
@@ -115,7 +115,7 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
             tprev[] = timer[]
             timer[] = time()
             opt_result = Optimization.solve(opt_prob, first(optim_solver); callback=cb_ms,
-                maxiters=multiple_shooting_maxiters[2])
+                maxiters=multiple_shooting_maxiters[2], allow_f_increases=true)
             timer[] = time() - timer[] + tprev[]
             ps = opt_result.u
         end
@@ -143,12 +143,14 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
 
     @printf "[%s] Single Shooting Training Started.\n\n" string(now())
 
-    tprev[] = timer[]
-    timer[] = time()
-    opt_result = Optimization.solve(opt_prob, last(optimisers_solver); callback=cb_ss,
-        maxiters=single_shooting_maxiters[1])
-    timer[] = time() - timer[] + tprev[]
-    ps = opt_result.u
+    if !iszero(single_shooting_maxiters[1])
+        tprev[] = timer[]
+        timer[] = time()
+        opt_result = Optimization.solve(opt_prob, last(optimisers_solver); callback=cb_ss,
+            maxiters=single_shooting_maxiters[1])
+        timer[] = time() - timer[] + tprev[]
+        ps = opt_result.u
+    end
 
     if iter[] <
        single_shooting_maxiters[1] +
@@ -161,7 +163,7 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
             tprev[] = timer[]
             timer[] = time()
             opt_result = Optimization.solve(opt_prob, last(optim_solver); callback=cb_ss,
-                maxiters=single_shooting_maxiters[2])
+                maxiters=single_shooting_maxiters[2], allow_f_increases=true)
             timer[] = time() - timer[] + tprev[]
             ps = opt_result.u
         end
@@ -176,9 +178,9 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
     println()
 
     if st_fixed_type === Val(true)
-        return StatefulLuxLayer(model, ps, model_st.st_any; st_fixed_type)
-    else
         return StatefulLuxLayer(model, ps, model_st.st; st_fixed_type)
+    else
+        return StatefulLuxLayer(model, ps, model_st.st_any; st_fixed_type)
     end
 end
 
@@ -186,7 +188,8 @@ function loss_neuralode_multiple_shooting(model, u0, target, ps; tsteps, n_shoot
     preds, loss_ms = multiple_shooting(model, ps, target, tsteps; n_shoots, λ=eltype(u0)(λ))
     loss = eltype(u0)(0)
     for i in eachindex(preds)
-        loss += mean(abs2, preds[i] .- target[i])
+        loss += mean(
+            abs2, vec(selectdim(preds[i], 1, 1:(size(target[i], 1)))) .- vec(target[i]))
     end
     loss /= length(preds)
     return loss + loss_ms, loss, loss_ms
@@ -196,7 +199,8 @@ function loss_neuralode(model, u0, target, ps)
     preds = model(u0, ps).u
     loss = eltype(u0)(0)
     for i in eachindex(preds)
-        loss += mean(abs2, preds[i] .- target[i])
+        loss += mean(
+            abs2, vec(selectdim(preds[i], 1, 1:(size(target[i], 1)))) .- vec(target[i]))
     end
     loss /= length(preds)
     return loss, loss, zero(eltype(u0))

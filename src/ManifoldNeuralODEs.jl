@@ -5,7 +5,8 @@ import PrecompileTools: @recompile_invalidations
 @recompile_invalidations begin
     import ADTypes: AutoFiniteDiff, AutoForwardDiff, AutoZygote
     import BatchedRoutines: BatchedRoutines, UniformBlockDiagonalOperator, batched_gradient,
-                            batched_jacobian, batched_mul, batched_pinv, nbatches
+                            batched_jacobian, batched_mul, batched_pinv, nbatches,
+                            batched_transpose
     using ComponentArrays: ComponentArray, ComponentArrays
     using ConcreteStructs: @concrete
     using ChainRulesCore: ChainRulesCore, NoTangent
@@ -50,6 +51,17 @@ function CRC.rrule(::typeof(stack), xs::Tuple; dims=length(axes(last(xs))))
     proj = CRC.ProjectTo(xs)
     ∇stack(Δ) = NoTangent(), proj(eachslice(Δ; dims=dims))
     return y, ∇stack
+end
+
+# Time Propagation
+struct ArrayAndTime{A <: AbstractArray, T <: Real}
+    array::A
+    time::T
+end
+
+function Lux.apply(layer::Lux.AbstractExplicitLayer, x::ArrayAndTime, ps, st::NamedTuple)
+    y, st = layer(x.array, ps, st)
+    return ArrayAndTime(y, x.time), st
 end
 
 include("neuralode.jl")

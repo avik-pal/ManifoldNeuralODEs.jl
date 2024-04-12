@@ -27,12 +27,10 @@ abstract type AbstractDynamicalSystem{T} <: Function end
 
 @inline Base.eltype(::AbstractDynamicalSystem{T}) where {T} = T
 
-@inline function constraints(dyn::AbstractDynamicalSystem)
-    return @closure (u, t) -> constraints(dyn, u, t)
-end
-
-@inline function nn_input(dyn::AbstractDynamicalSystem)
-    return @closure (u, t) -> nn_input(dyn, u, t)
+for fn in (:constraints, :constraints_jacobian, :nn_input)
+    @eval begin
+        @inline $(fn)(dyn::AbstractDynamicalSystem) = @closure (u, t) -> $(fn)(dyn, u, t)
+    end
 end
 
 @inline nn_input(::AbstractDynamicalSystem, u::AbstractMatrix, t) = u
@@ -64,11 +62,8 @@ include("train.jl")
 
 include("plotting.jl")
 
-export ProblemSetup, nn_input
-export RobotArm
-
+export ProblemSetup, RobotArm, DCDCConverter, TwoBodyProblem
 export train_model
-
 export plot_trajectory
 
 end

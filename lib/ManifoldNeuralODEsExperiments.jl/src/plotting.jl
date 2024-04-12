@@ -1,7 +1,7 @@
 @views function plot_trajectory(
         tsteps, pred_traj, title; N=1, colorscheme=:seaborn_bright, true_trajectory=nothing,
         legend=false, train_end=nothing, training_data=nothing, constraints=nothing)
-    colors = CairoMakie.cgrad(colorscheme, N; categorical=true)
+    colors = CairoMakie.cgrad(colorscheme, N)
     if training_data !== nothing
         training_tsteps = training_data[2]
         training_data = stack(training_data[1])
@@ -21,20 +21,16 @@
     pred_traj = Array(pred_traj(tsteps))
     line_list = []
     label_list = []
-    for i in 1:min(N, size(pred_traj, 2)), j in 1:size(pred_traj, 1)
+
+    prob_dims = training_data === nothing ? size(pred_traj, 1) : size(training_data, 1)
+
+    for i in 1:min(N, size(pred_traj, 2)), j in 1:prob_dims
         l = CairoMakie.lines!(ax, tsteps, pred_traj[j, i, :]; color=colors[i], linewidth=1)
         if training_data !== nothing
-            # sc = CairoMakie.scatter!(ax, training_tsteps, training_data[j, i, :];
-            #     color=colors[i], markersize=8, strokewidth=2)
-            # if i == 1 && j == 1
-            #     push!(line_list, sc)
-            #     push!(label_list, L"Training Data")
-            # end
-
             CairoMakie.lines!(
                 ax2, tsteps[1:idx], pred_traj[j, i, 1:idx]; color=colors[i], linewidth=1)
             CairoMakie.scatter!(ax2, training_tsteps, training_data[j, i, :];
-                color=colors[i], markersize=8, strokewidth=2)
+                color=colors[i], markersize=8, strokewidth=1)
         end
         if j == 1
             push!(line_list, l)

@@ -5,8 +5,8 @@
     return multiple_shooting(StatefulLuxLayer(model, st), ps, target, tsteps; n_shoots, λ)
 end
 
-@views function multiple_shooting(model::StatefulLuxLayer{FT, <:AbstractNeuralODE}, ps,
-        target, tsteps; n_shoots=5, λ=100) where {FT}
+@views function multiple_shooting(model::StatefulLuxLayer{FT, <:AbstractNeuralODE},
+        ps, target, tsteps; n_shoots=5, λ=100) where {FT}
     t0, tf = model.model.tspan
     T = promote_type(typeof(t0), typeof(tf))
     tsteps = T.(tsteps)
@@ -44,6 +44,10 @@ end
             counter += 1
             loss += mean(abs2, sols[i][1] .- sols[i - 1][end])
         end
+        if length(sols[end]) == length(ranges[end])
+            counter += 1
+            loss += mean(abs2, sols[end][end] .- target[end])
+        end
 
         return predictions, λ * loss / ifelse(counter == 0, 1, counter)
     end
@@ -51,11 +55,13 @@ end
     predictions = mapreduce(
         ((i, sol),) -> i == length(ranges) ? sol : sol[1:(end - 1)], vcat, enumerate(sols))
 
+    # TODO: Fix for augmented case
     loss = T(0)
     for i in 2:length(sols)
         loss += mean(abs2, sols[i][1] .- sols[i - 1][end])
     end
-    return predictions, λ * loss / n_shoots
+    loss += mean(abs2, sols[end][end] .- target[end])
+    return predictions, λ * loss / (n_shoots + 1)
 end
 
 function _update_tspan_saveat(model::StatefulLuxLayer{FT}, _tspan, _saveat) where {FT}
