@@ -1,23 +1,23 @@
-# TODO: We should remove the entire passing `p` to the manifold part?
-# If we know that
-abstract type AbstractManifoldProjectionAlgorithm{noparamgrad} end
+abstract type AbstractManifoldProjectionAlgorithm end
 
-@inline _no_param_gradient(::AbstractManifoldProjectionAlgorithm{PG}) where {PG} = PG
-@inline _no_param_gradient(::Type{<:AbstractManifoldProjectionAlgorithm{PG}}) where {PG} = PG
-
-function (alg::AbstractManifoldProjectionAlgorithm{NPG})(integrator) where {NPG}
+function (alg::AbstractManifoldProjectionAlgorithm)(integrator)
     (; u, p, t) = integrator
     return perform_affect!(integrator, alg, u, p, t)
 end
 
 # Simple Manifold Projection: Doesn't construct a NonlinearProblem so we AD through it if
 # needed. Also useful for generating data
-@concrete struct SimpleManifoldProjection{noparamgrad} <:
-                 AbstractManifoldProjectionAlgorithm{noparamgrad}
+@concrete struct SimpleManifoldProjection <: AbstractManifoldProjectionAlgorithm
     g
     jacobian_ad
     manifold_jacobian
     kwargs
+end
+
+function SimpleManifoldProjection(g::G; jacobian_ad=AutoForwardDiff(),
+        manifold_jacobian=nothing, save=true, kwargs...) where {G}
+    affect! = SimpleManifoldProjection(g, jacobian_ad, manifold_jacobian, kwargs)
+    return DiscreteCallback(Returns(true), affect!; save_positions=(false, save))
 end
 
 function perform_affect!(integrator, proj::SimpleManifoldProjection, u, p, t)
@@ -62,25 +62,18 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, p, t)
     copyto!(integrator.u, u′)
 end
 
-function SimpleManifoldProjection{PG}(g; jacobian_ad=AutoForwardDiff(),
-        manifold_jacobian=nothing, save=true, kwargs...) where {PG}
-    affect! = SimpleManifoldProjection{PG}(g, jacobian_ad, manifold_jacobian, kwargs)
-    condition = (u, t, integrator) -> true
-    return DiscreteCallback(condition, affect!; save_positions=(false, save))
-end
-
-function SimpleManifoldProjection(
-        g; no_param_gradient::Val{PG}=Val(true), kwargs...) where {PG}
-    return SimpleManifoldProjection{PG}(g; kwargs...)
-end
-
 # Single Factorize Jacobian Projector
-@concrete struct SingleFactorizeManifoldProjection{noparamgrad} <:
-                 AbstractManifoldProjectionAlgorithm{noparamgrad}
+@concrete struct SingleFactorizeManifoldProjection <: AbstractManifoldProjectionAlgorithm
     g
     jacobian_ad
     manifold_jacobian
     kwargs
+end
+
+function SingleFactorizeManifoldProjection(g::G; jacobian_ad=AutoForwardDiff(),
+        manifold_jacobian=nothing, save=true, kwargs...) where {G}
+    affect! = SingleFactorizeManifoldProjection(g, jacobian_ad, manifold_jacobian, kwargs)
+    return DiscreteCallback(Returns(true), affect!; save_positions=(false, save))
 end
 
 @concrete struct SingleFactorizeNewtonRaphson <:
@@ -173,42 +166,22 @@ function SciMLBase.__solve(prob::NonlinearProblem, alg::SingleFactorizeNewtonRap
     return SciMLBase.build_solution(prob, alg, λ, fλ; retcode=ReturnCode.Success)
 end
 
-function SingleFactorizeManifoldProjection{PG}(g; jacobian_ad=AutoForwardDiff(),
-        manifold_jacobian=nothing, save=true, kwargs...) where {PG}
-    affect! = SingleFactorizeManifoldProjection{PG}(
-        g, jacobian_ad, manifold_jacobian, kwargs)
-    condition = (u, t, integrator) -> true
-    return DiscreteCallback(condition, affect!; save_positions=(false, save))
-end
-
-function SingleFactorizeManifoldProjection(
-        g; no_param_gradient::Val{PG}=Val(true), kwargs...) where {PG}
-    return SingleFactorizeManifoldProjection{PG}(g; kwargs...)
-end
-
 # More Robust but expensive projection
-@concrete struct RobustManifoldProjection{noparamgrad} <:
-                 AbstractManifoldProjectionAlgorithm{noparamgrad}
+@concrete struct RobustManifoldProjection <: AbstractManifoldProjectionAlgorithm
     g
     manifold_jacobian
     nlsolve_alg
     kwargs
 end
 
-function RobustManifoldProjection{PG}(
-        g; manifold_jacobian=nothing, save=true, jacobian_ad=nothing,
-        nlsolve_alg=BatchedRoutines.BatchedSimpleNewtonRaphson(), kwargs...) where {PG}
+function RobustManifoldProjection(
+        g::G; manifold_jacobian=nothing, save=true, jacobian_ad=nothing,
+        nlsolve_alg=BatchedRoutines.BatchedSimpleNewtonRaphson(), kwargs...) where {G}
     if jacobian_ad !== nothing
         @warn "RobustManifoldProjection ignores `jacobian_ad`. Pass `nlsove_alg` instead." maxlog=1
     end
     affect! = RobustManifoldProjection{PG}(g, manifold_jacobian, nlsolve_alg, kwargs)
-    condition = (u, t, integrator) -> true
-    return DiscreteCallback(condition, affect!; save_positions=(false, save))
-end
-
-function RobustManifoldProjection(
-        g; no_param_gradient::Val{PG}=Val(true), kwargs...) where {PG}
-    return RobustManifoldProjection{PG}(g; kwargs...)
+    return DiscreteCallback(Returns(true), affect!; save_positions=(false, save))
 end
 
 function perform_affect!(integrator, alg::RobustManifoldProjection, u, p, t)

@@ -14,7 +14,8 @@ import PrecompileTools: @recompile_invalidations
     using FastClosures: @closure
     using ForwardDiff: ForwardDiff
     using LinearAlgebra: LinearAlgebra, axpy!, cholesky!, ldiv!
-    using Lux: Lux, AbstractExplicitContainerLayer, StatefulLuxLayer
+    using Lux: Lux, CompactLuxLayer, StatefulLuxLayer, @compact
+    using LuxCore: LuxCore, AbstractExplicitLayer, AbstractExplicitContainerLayer
     using ReverseDiff: ReverseDiff
     using SciMLBase: SciMLBase, AbstractAdjointSensitivityAlgorithm, DiscreteCallback,
                      NonlinearFunction, NonlinearProblem, ODEFunction, ODEProblem,
@@ -59,9 +60,9 @@ struct ArrayAndTime{A <: AbstractArray, T <: Real}
     time::T
 end
 
-function Lux.apply(layer::Lux.AbstractExplicitLayer, x::ArrayAndTime, ps, st::NamedTuple)
-    y, st = layer(x.array, ps, st)
-    return ArrayAndTime(y, x.time), st
+function LuxCore.apply(layer::AbstractExplicitLayer, x::ArrayAndTime, ps, st)
+    y, st_ = layer(x.array, ps, st)
+    return ArrayAndTime(y, x.time), st_
 end
 
 include("neuralode.jl")
