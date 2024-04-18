@@ -1,13 +1,10 @@
-@views function multiple_shooting(
-        model::AbstractNeuralODE, ps, st, target, tsteps; n_shoots=5, λ=100.0f0)
-    # NOTE: For non-empty `st` this will give incorrect results use the other signature if
-    #       this doesn't hold true
+@views function multiple_shooting(model, ps, st, target, tsteps; n_shoots=5, λ=100.0f0)
     return multiple_shooting(StatefulLuxLayer(model, st), ps, target, tsteps; n_shoots, λ)
 end
 
-@views function multiple_shooting(model::StatefulLuxLayer{FT, <:AbstractNeuralODE},
-        ps, target, tsteps; n_shoots=5, λ=100) where {FT}
-    t0, tf = model.model.tspan
+@views function multiple_shooting(
+        model::StatefulLuxLayer, ps, target, tsteps; n_shoots=5, λ=100)
+    t0, tf = model.st.tspan
     T = promote_type(typeof(t0), typeof(tf))
     tsteps = T.(tsteps)
     λ = T(λ)
@@ -25,7 +22,9 @@ end
     sols = map(map_fn, ranges)
 
     failed = any(i -> length(sols[i]) != length(ranges[i]), 1:length(ranges))
+
     if failed
+        @warn "Multiple shooting failed. Returning zero predictions."
         z0 = zero(first(target))
         predictions = mapreduce(
             ((i, sol),) -> begin
@@ -48,7 +47,6 @@ end
             counter += 1
             loss += mean(abs2, sols[end][end] .- target[end])
         end
-
         return predictions, λ * loss / ifelse(counter == 0, 1, counter)
     end
 
@@ -64,9 +62,13 @@ end
     return predictions, λ * loss / (n_shoots + 1)
 end
 
-function _update_tspan_saveat(model::StatefulLuxLayer{FT}, _tspan, _saveat) where {FT}
-    return StatefulLuxLayer(_update_tspan_saveat(model.model, _tspan, _saveat), model.ps,
-        ifelse(FT, model.st, model.st_any); st_fixed_type=Val(FT))
+function _update_tspan_saveat(model::StatefulLuxLayer, _tspan, _saveat)
+    @set! model.st.tspan = _tspan
+    @set! model.st.₋₋₋kwargs₋₋₋.kwargs[:saveat] = _saveat
+    if haskey(model.st.₋₋₋kwargs₋₋₋.kwargs, :tstops)
+        @set! model.st.₋₋₋kwargs₋₋₋.kwargs[:tstops] = _saveat
+    end
+    return model
 end
 
 CRC.@non_differentiable _update_tspan_saveat(::Any...)

@@ -8,7 +8,7 @@
     end
     fig = Figure(;
         size=(516 * (1 + (true_trajectory !== nothing) + (training_tsteps !== nothing)),
-            516 * (1 + (constraints === nothing))))
+            516 * (1 + (constraints !== nothing))))
     ax = CairoMakie.Axis(fig[1, 1]; ylabel=L"u(t)", xlabel=L"t")
 
     idx, ax2 = nothing, nothing

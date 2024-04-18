@@ -30,9 +30,6 @@ end
 
 const CRC = ChainRulesCore
 
-abstract type AbstractNeuralODE <: AbstractExplicitContainerLayer{(:model,)} end
-abstract type AbstractManifoldNeuralODE <: AbstractNeuralODE end
-
 @inline _unwrap_batched_array(x::AbstractArray) = x
 @inline _unwrap_batched_array(x::UniformBlockDiagonalOperator) = x.data
 

@@ -41,7 +41,7 @@ hnn_model = Chain(Dense(2 => hidden_dims, tanh),
     [Dense(hidden_dims, hidden_dims, tanh) for _ in 1:(n_hidden - 1)]...,
     Dense(hidden_dims => 1))
 
-## 1. Vanilla Neural ODE -- 290.57s
+## 1. Vanilla Neural ODE -- 260.260752s
 node = NeuralODE(smodel, prob.tspan, Tsit5(); abstol=1e-3, reltol=1e-3, saveat=tsteps,
     sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)))
 node_test = NeuralODE(

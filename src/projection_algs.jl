@@ -20,6 +20,8 @@ function SimpleManifoldProjection(g::G; jacobian_ad=AutoForwardDiff(),
     return DiscreteCallback(Returns(true), affect!; save_positions=(false, save))
 end
 
+# This implementation is needed to verify correctness of the internal adjoint for the
+# nonlinear solve
 function perform_affect!(integrator, proj::SimpleManifoldProjection, u, p, t)
     g = @closure (u, p) -> proj.g(u, t)
 

@@ -1,8 +1,3 @@
-# function _update_tspan_saveat(model, tspan, saveat)
-#     model = @set model.tspan = tspan
-#     return @set model.kwargs = merge(NamedTuple(model.kwargs), (; saveat=saveat))
-# end
-
 # Vanilla Neural ODE
 function NeuralODE(
         model, tspan, solver; augment_dim=nothing, dispatch=:NeuralODE, kwargs...)

@@ -42,6 +42,7 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
 
     ps, st = Lux.setup(rng, model) |> eltype_fn
     model_st = StatefulLuxLayer(model, nothing, st; st_fixed_type)
+    st_test = Lux.initialstates(rng, model_test) |> eltype_fn
     if ps_resume === nothing
         ps = ComponentArray(ps)
     else
@@ -52,10 +53,22 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
 
     @printf "[%s] Training Setup:\n" string(now())
     @printf "[%s] \t %20s => %s\n" string(now()) "# Parameters" length(ps)
-    if hasfield(typeof(model), :kwargs)
-        for (k, v) in pairs(model.kwargs)
-            @printf "[%s] \t %20s => %s\n" string(now()) k sprint(
-                show, v; context=(:compact => true, :limit => true))
+    if hasfield(typeof(st), :₋₋₋kwargs₋₋₋)
+        for kws in values(st.₋₋₋kwargs₋₋₋)
+            for (k, v) in pairs(kws)
+                @printf "[%s] \t %20s => %s\n" string(now()) k sprint(
+                    show, v; context=(:compact => true, :limit => true))
+            end
+        end
+    end
+
+    if hasfield(typeof(st_test), :₋₋₋kwargs₋₋₋)
+        @printf "[%s] Inference Setup:\n" string(now())
+        for kws in values(st_test.₋₋₋kwargs₋₋₋)
+            for (k, v) in pairs(kws)
+                @printf "[%s] \t %20s => %s\n" string(now()) k sprint(
+                    show, v; context=(:compact => true, :limit => true))
+            end
         end
     end
 
@@ -66,11 +79,7 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
         if model_test !== nothing && test_tsteps !== nothing
             plotting_callback = (state, loss, loss_main, loss_ms; doplot, iter) -> begin
                 if doplot
-                    if st_fixed_type === Val(true)
-                        sol = first(model_test(u0, state.u, model_st.st))
-                    else
-                        sol = first(model_test(u0, state.u, model_st.st_any))
-                    end
+                    sol = first(model_test(u0, state.u, st_test))
                     name_ = name * " (Iteration: $(iter[]))"
                     display(plot_trajectory(
                         test_tsteps, sol, name_; N=3, training_data=(target, tsteps),
