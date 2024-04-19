@@ -198,7 +198,7 @@ function loss_neuralode_multiple_shooting(model, u0, target, ps; tsteps, n_shoot
     loss = eltype(u0)(0)
     for i in eachindex(preds)
         loss += mean(
-            abs2, vec(selectdim(preds[i], 1, 1:(size(target[i], 1)))) .- vec(target[i]))
+            abs, vec(selectdim(preds[i], 1, 1:(size(target[i], 1)))) .- vec(target[i]))
     end
     loss /= length(preds)
     return loss + loss_ms, loss, loss_ms
@@ -209,7 +209,7 @@ function loss_neuralode(model, u0, target, ps)
     loss = eltype(u0)(0)
     for i in eachindex(preds)
         loss += mean(
-            abs2, vec(selectdim(preds[i], 1, 1:(size(target[i], 1)))) .- vec(target[i]))
+            abs, vec(selectdim(preds[i], 1, 1:(size(target[i], 1)))) .- vec(target[i]))
     end
     loss /= length(preds)
     return loss, loss, zero(eltype(u0))

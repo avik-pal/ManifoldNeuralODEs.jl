@@ -41,11 +41,11 @@ end
             (length(sols[i]) != length(ranges[i]) ||
              length(sols[i - 1]) != length(ranges[i - 1])) && continue
             counter += 1
-            loss += mean(abs2, sols[i][1] .- sols[i - 1][end])
+            loss += mean(abs, sols[i][1] .- sols[i - 1][end])
         end
         if length(sols[end]) == length(ranges[end])
             counter += 1
-            loss += mean(abs2, sols[end][end] .- target[end])
+            loss += mean(abs, sols[end][end] .- target[end])
         end
         return predictions, λ * loss / ifelse(counter == 0, 1, counter)
     end
@@ -56,9 +56,9 @@ end
     # TODO: Fix for augmented case
     loss = T(0)
     for i in 2:length(sols)
-        loss += mean(abs2, sols[i][1] .- sols[i - 1][end])
+        loss += mean(abs, sols[i][1] .- sols[i - 1][end])
     end
-    loss += mean(abs2, sols[end][end] .- target[end])
+    loss += mean(abs, sols[end][end] .- target[end])
     return predictions, λ * loss / (n_shoots + 1)
 end
 

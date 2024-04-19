@@ -2,7 +2,6 @@ using BatchedRoutines, Lux, ManifoldNeuralODEs, Random, SciMLSensitivity, Stable
       ManifoldNeuralODEsExperiments, OrdinaryDiffEq, ParameterSchedulers, Optimisers, Optim
 using SimpleChains: static
 using LineSearches: BackTracking
-using Lux.Experimental: @compact
 using CairoMakie
 using LinearAlgebra
 
@@ -31,7 +30,7 @@ sol_full_trajectory = solve(
     remake(prob_ground_truth; tspan=target_tspan), Vern9(); tstops=test_tsteps,
     saveat=test_tsteps, callback=cb_ground_truth, abstol=1e-12, reltol=1e-12)
 
-plot_trajectory(test_tsteps, sol_full_trajectory, "Ground Truth"; N=2,
+plot_trajectory(test_tsteps, sol_full_trajectory, "Ground Truth"; N=4,
     training_data=(target_points, tsteps), constraints, train_end=last(tsteps))
 
 # Implement our neural network model
@@ -68,7 +67,8 @@ lr_sched2 = Exp(start_lr, typeof(start_lr)((end_lr / start_lr)^(1 / (total_epoch
 optimisers_scheduler = (lr_sched1, lr_sched2)
 optimisers_solver = (Optimisers.AdamW(; eta=start_lr, lambda=1e-6),
     Optimisers.AdamW(; eta=start_lr, lambda=1e-6))
-optim_solver = (Optim.LBFGS(), Optim.LBFGS())
+optim_solver = (
+    Optim.LBFGS(; linesearch=BackTracking()), Optim.LBFGS(; linesearch=BackTracking()))
 multiple_shooting_maxiters = (total_epochs1, 100)
 single_shooting_maxiters = (total_epochs2, 100)
 
@@ -82,7 +82,7 @@ trained_node = train_model(
     node, Xoshiro(0), problem_setup.u0, target_points, tsteps; model_test=node_test,
     test_tsteps, name="Vanilla NODE", single_shooting_threshold=1e-7,
     print_freq=50, optimisers_solver, optimisers_scheduler,
-    single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots=3)
+    single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots=6)
 
 ## 2. Hamiltonian Neural ODE
 
@@ -98,7 +98,7 @@ trained_snode = train_model(
     snode, Xoshiro(0), problem_setup.u0, target_points, tsteps; model_test=snode_test,
     test_tsteps, name="Stabilized NODE", single_shooting_threshold=1e-7,
     print_freq=50, optimisers_solver, optimisers_scheduler,
-    single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots=3)
+    single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots=6)
 
 ## 4. Manifold Projected Neural ODE  454.387229s 0.00277737
 mnode = ManifoldProjectedNeuralODE(
@@ -114,7 +114,7 @@ trained_mnode = train_model(
     mnode, Xoshiro(0), problem_setup.u0, target_points, tsteps; model_test=mnode_test,
     test_tsteps, name="Manifold Projected NODE", single_shooting_threshold=1e-7,
     print_freq=50, optimisers_solver, optimisers_scheduler, optim_solver,
-    single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots=3)
+    single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots=6)
 
 # Evaluation
 st = Lux.initialstates(Xoshiro(0), model)
