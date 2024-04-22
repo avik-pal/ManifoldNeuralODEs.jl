@@ -30,7 +30,7 @@ sol_full_trajectory = solve(
     remake(prob_ground_truth; tspan=target_tspan), Vern9(); tstops=test_tsteps,
     saveat=test_tsteps, callback=cb_ground_truth, abstol=1e-12, reltol=1e-12)
 
-plot_trajectory(test_tsteps, sol_full_trajectory, "Ground Truth"; N=4,
+plot_trajectory(test_tsteps, sol_full_trajectory, "Ground Truth"; N=1,
     training_data=(target_points, tsteps), constraints, train_end=last(tsteps))
 
 # Implement our neural network model
@@ -128,19 +128,17 @@ sol_full_trajectory_final = solve(
 
 true_trajectory = sol_full_trajectory_final(final_test_tsteps)
 
-node_trajectory = first(ManifoldNeuralODEs._update_tspan_saveat(
-    node_test, final_test_tspan, final_test_tsteps)(problem_setup.u0, trained_node.ps, st))(final_test_tsteps)
-snode_trajectory = first(ManifoldNeuralODEs._update_tspan_saveat(
-    snode_test, final_test_tspan, final_test_tsteps)(
-    problem_setup.u0, trained_snode.ps, st))(final_test_tsteps)
-mnode_trajectory = first(ManifoldNeuralODEs._update_tspan_saveat(
-    mnode_test, final_test_tspan, final_test_tsteps)(
-    problem_setup.u0, trained_mnode.ps, st))(final_test_tsteps)
+node_trajectory = ManifoldNeuralODEs._update_tspan_saveat(
+    trained_node, final_test_tspan, final_test_tsteps)(problem_setup.u0)(final_test_tsteps)
+snode_trajectory = ManifoldNeuralODEs._update_tspan_saveat(
+    trained_snode, final_test_tspan, final_test_tsteps)(problem_setup.u0)(final_test_tsteps)
+mnode_trajectory = ManifoldNeuralODEs._update_tspan_saveat(
+    trained_mnode, final_test_tspan, final_test_tsteps)(problem_setup.u0)(final_test_tsteps)
 
 @inline function compute_rel_error(traj_pred, traj_true)
     err = Vector{Float64}(undef, length(traj_pred))
     for i in eachindex(err)
-        err[i] = norm((traj_pred[i] .- traj_true[i]) ./ traj_true[i])
+        err[i] = norm((traj_pred.u[i] .- traj_true.u[i]) ./ traj_true.u[i])
     end
     return err
 end
@@ -192,4 +190,4 @@ begin
     fig
 end
 
-save("two_body_problem.png", fig)
+save("two_body_problem.pdf", fig)
