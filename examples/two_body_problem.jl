@@ -54,23 +54,33 @@ hnn_model = Chain(Dense(4 => hidden_dims, relu),
     Dense(hidden_dims => 1))
 
 # Config
-start_lr = 1.0e-3
-end_lr = 1.0e-3
-total_epochs1 = 1500
-lr_sched1 = Exp(start_lr, typeof(start_lr)((end_lr / start_lr)^(1 / (total_epochs1 - 1))))
+begin
+    minibatch_size = 40
 
-start_lr = 1.0e-3
-end_lr = 1.0e-4
-total_epochs2 = 500
-lr_sched2 = Exp(start_lr, typeof(start_lr)((end_lr / start_lr)^(1 / (total_epochs2 - 1))))
+    start_lr = 1.0e-3
+    end_lr = 1.0e-3
+    total_epochs1 = 1500
+    lr_sched1 = Exp(start_lr,
+        typeof(start_lr)((end_lr /
+                          start_lr)^(1 / (total_epochs1 * length(Iterators.partition(
+            1:size(problem_setup.u0, 2), minibatch_size)) - 1))))
 
-optimisers_scheduler = (lr_sched1, lr_sched2)
-optimisers_solver = (Optimisers.AdamW(; eta=start_lr, lambda=1e-6),
-    Optimisers.AdamW(; eta=start_lr, lambda=1e-6))
-optim_solver = (
-    Optim.LBFGS(; linesearch=BackTracking()), Optim.LBFGS(; linesearch=BackTracking()))
-multiple_shooting_maxiters = (total_epochs1, 100)
-single_shooting_maxiters = (total_epochs2, 100)
+    start_lr = 1.0e-3
+    end_lr = 1.0e-4
+    total_epochs2 = 500
+    lr_sched2 = Exp(start_lr,
+        typeof(start_lr)((end_lr /
+                          start_lr)^(1 / (total_epochs2 * length(Iterators.partition(
+            1:size(problem_setup.u0, 2), minibatch_size)) - 1))))
+
+    optimisers_scheduler = (lr_sched1, lr_sched2)
+    optimisers_solver = (Optimisers.AdamW(; eta=start_lr, lambda=1e-6),
+        Optimisers.AdamW(; eta=start_lr, lambda=1e-6))
+    optim_solver = (
+        Optim.LBFGS(; linesearch=BackTracking()), Optim.LBFGS(; linesearch=BackTracking()))
+    multiple_shooting_maxiters = (total_epochs1, 100)
+    single_shooting_maxiters = (total_epochs2, 100)
+end
 
 ## 1. Vanilla Neural ODE -- 1660s
 node = NeuralODE(model, extrema(tsteps), VCAB3(); abstol=1e-3, reltol=1e-3, saveat=tsteps,
@@ -81,10 +91,21 @@ node_test = NeuralODE(
 trained_node = train_model(
     node, Xoshiro(0), problem_setup.u0, target_points, tsteps; model_test=node_test,
     test_tsteps, name="Vanilla NODE", single_shooting_threshold=1e-7,
-    print_freq=50, optimisers_solver, optimisers_scheduler,
+    print_freq=50, optimisers_solver, optimisers_scheduler, minibatch_size,
     single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots=6)
 
 ## 2. Hamiltonian Neural ODE
+hnode = NeuralHamiltonianODE(
+    hnn_model, problem_setup.tspan, Tsit5(); abstol=1e-3, reltol=1e-3, saveat=tsteps,
+    sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true)))
+hnode_test = NeuralHamiltonianODE(
+    hnn_model, target_tspan, Vern7(); abstol=1e-6, reltol=1e-6, tstops=test_tsteps)
+
+trained_hnode = train_model(
+    hnode, Xoshiro(0), problem_setup.u0, target_points, tsteps; model_test=hnode_test,
+    test_tsteps, name="Hamiltonian NODE", single_shooting_threshold=1e-7,
+    print_freq=50, optimisers_solver, optimisers_scheduler, minibatch_size,
+    single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots=6)
 
 ## 3. Stabilized   0.0036599  859.679085s
 snode = StabilizedNeuralODE(model, constraints, 32.0, extrema(tsteps),
@@ -97,7 +118,7 @@ snode_test = StabilizedNeuralODE(
 trained_snode = train_model(
     snode, Xoshiro(0), problem_setup.u0, target_points, tsteps; model_test=snode_test,
     test_tsteps, name="Stabilized NODE", single_shooting_threshold=1e-7,
-    print_freq=50, optimisers_solver, optimisers_scheduler,
+    print_freq=50, optimisers_solver, optimisers_scheduler, minibatch_size,
     single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots=6)
 
 ## 4. Manifold Projected Neural ODE  454.387229s 0.00277737
@@ -113,7 +134,7 @@ mnode_test = ManifoldProjectedNeuralODE(
 trained_mnode = train_model(
     mnode, Xoshiro(0), problem_setup.u0, target_points, tsteps; model_test=mnode_test,
     test_tsteps, name="Manifold Projected NODE", single_shooting_threshold=1e-7,
-    print_freq=50, optimisers_solver, optimisers_scheduler, optim_solver,
+    print_freq=50, optimisers_solver, optimisers_scheduler, optim_solver, minibatch_size,
     single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots=6)
 
 # Evaluation

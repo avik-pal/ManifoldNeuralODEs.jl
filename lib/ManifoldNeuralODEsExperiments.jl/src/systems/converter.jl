@@ -6,6 +6,10 @@
     μ::T = 0.5
 end
 
+@inline function Adapt.adapt_structure(to, dc::DCDCConverter)
+    return DCDCConverter(to(dc.C₁), to(dc.C₂), to(dc.L₃), to(dc.period), to(dc.μ))
+end
+
 function initial_conditions(rng::AbstractRNG, ::DCDCConverter{T}, N::Int) where {T}
     return rand(rng, T, 3, N)
 end
@@ -13,7 +17,7 @@ end
 function (dc::DCDCConverter)(u::AbstractMatrix{T}, p, t) where {T}
     V₁, V₂, I₃ = eachrow(u)
     (; C₁, C₂, L₃, period, μ) = dc
-    s = T((t % period) / period ≥ μ)
+    s = T((t % period) ≥ μ * period)
 
     return stack(
         (((1 .- s) .* I₃) ./ C₁, (s .* I₃) ./ C₂, (-(1 .- s) .* V₁ .- s .* V₂) / L₃);
@@ -36,10 +40,10 @@ end
 function ProblemSetup(::Type{DCDCConverter}, rng::AbstractRNG, ::Type{T},
         N::Union{Int, Nothing}) where {T <: AbstractFloat}
     N = ifelse(N === nothing, 40, N)
-    ra = DCDCConverter(0.1, 0.2, 0.5, 3.0, 0.5)
+    ra = DCDCConverter()
     u₀ = initial_conditions(rng, ra, N)
     p = nothing
-    tspan = (0.0, 5.0)
+    tspan = (0.0, 10.0)
     Δt = 0.1
     tspan_target = (0.0, 80.0)
     return ProblemSetup(ra, rng, u₀, p, tspan, Δt, tspan_target)

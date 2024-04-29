@@ -14,7 +14,8 @@ function init_callback(print_freq, timer, iter, plotting_callback,
         end
         if state.original isa NamedTuple ||
            state.original isa Optimisers.Leaf && scheduler !== nothing
-            Optimisers.adjust!(state.original, scheduler(state.iter))
+            lr_new = scheduler(state.iter)
+            Optimisers.adjust!(state.original, lr_new)
         end
         timer[] += (time() - t1)
         iter[] += 1
@@ -31,10 +32,10 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
         multiple_shooting_maxiters=(250, 0), single_shooting_maxiters=(750, 50),
         optimisers_solver=(Optimisers.Adam(0.001), Optimisers.Adam(0.001)),
         optimisers_scheduler=(nothing, nothing),
-        optim_solver=(Optim.LBFGS(), Optim.LBFGS()),
-        plotting_callback=nothing, st_fixed_type=Val(true),
-        constraints=nothing, # Used only for plotting
-        model_test=nothing, test_tsteps=nothing,
+        optim_solver=(Optim.LBFGS(), Optim.LBFGS()), plotting_callback=nothing,
+        st_fixed_type=Val(true), constraints=nothing, # Used only for plotting
+        model_test=nothing,
+        test_tsteps=nothing, minibatch_size::Int=size(u0, 2),
         eltype_fn::EF=Lux.f64, reinit_params::RP=(rng, x) -> x) where {EF, RP}
     if length(name) > 0
         @printf "[%s] Training %s.\n" string(now()) name
@@ -60,6 +61,8 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
                     show, v; context=(:compact => true, :limit => true))
             end
         end
+        @printf "[%s] \t %20s => %s\n" string(now()) "MiniBatch Size" minibatch_size
+        @printf "[%s] \t %20s => %s\n" string(now()) "N shoots" n_shoots
     end
 
     if hasfield(typeof(st_test), :₋₋₋kwargs₋₋₋)
@@ -91,13 +94,17 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
         end
     end
 
+    dataloader = [(u0[:, B], [t[:, B] for t in target])
+                  for B in Iterators.partition(1:size(u0, 2), minibatch_size)]
+
     # Training with Mutliple Shooting
-    opt_node_ms = @closure (ps, _) -> loss_neuralode_multiple_shooting(
+    opt_node_ms = @closure (ps, _, u0_batch, target_batch) -> loss_neuralode_multiple_shooting(
+        # model_st, u0_batch, target_batch, ps; tsteps, n_shoots, λ=multiple_shooting_factor)
         model_st, u0, target, ps; tsteps, n_shoots, λ=multiple_shooting_factor)
     opt_f = OptimizationFunction(opt_node_ms, Optimization.AutoZygote())
     opt_prob = OptimizationProblem(opt_f, ps, nothing)
 
-    Zygote.gradient(first ∘ opt_node_ms, ps, nothing)
+    Zygote.gradient(first ∘ opt_node_ms, ps, nothing, u0, target)
     @printf "[%s] Gradient Computation Warmup for Multiple Shooting Completed.\n" string(now())
 
     timer = Ref(0.0)
@@ -109,11 +116,14 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
 
     @printf "[%s] Multiple Shooting Training Started.\n\n" string(now())
 
-    timer[] = time()
-    opt_result = Optimization.solve(opt_prob, first(optimisers_solver); callback=cb_ms,
-        maxiters=multiple_shooting_maxiters[1])
-    timer[] = time() - timer[]
-    ps = opt_result.u
+    if !iszero(multiple_shooting_maxiters[1])
+        tprev[] = timer[]
+        timer[] = time()
+        opt_result = Optimization.solve(opt_prob, first(optimisers_solver),
+            ncycle(dataloader, multiple_shooting_maxiters[1]); callback=cb_ms)
+        timer[] = time() - timer[] + tprev[]
+        ps = opt_result.u
+    end
 
     if iter[] < multiple_shooting_maxiters[1]
         @printf "\n[%s] Multiple Shooting Training Completed. Converged to below threshold.\n\n" string(now())
@@ -123,8 +133,8 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
             # Train using Optim.jl
             tprev[] = timer[]
             timer[] = time()
-            opt_result = Optimization.solve(opt_prob, first(optim_solver); callback=cb_ms,
-                maxiters=multiple_shooting_maxiters[2], allow_f_increases=true)
+            opt_result = Optimization.solve(opt_prob, first(optim_solver),
+                ncycle(dataloader, multiple_shooting_maxiters[2]); callback=cb_ms)
             timer[] = time() - timer[] + tprev[]
             ps = opt_result.u
         end
@@ -135,15 +145,18 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
             @printf "\n[%s] Multiple Shooting Training Completed. Maxiters reached.\n\n" string(now())
         end
     end
-    cb_ms((; original=nothing, u=ps, iter=-1), opt_node_ms(ps, nothing)..., timer[])
+    cb_ms((; original=nothing, u=ps, iter=-1),
+        opt_node_ms(ps, nothing, u0, target)..., timer[])
     println()
 
     # Training with Single Shooting
-    opt_node = @closure (ps, _) -> loss_neuralode(model_st, u0, target, ps)
+    opt_node = @closure (ps, _, u0_batch, target_batch) -> loss_neuralode(
+        # model_st, u0_batch, target_batch, ps)
+        model_st, u0, target, ps)
     opt_f = OptimizationFunction(opt_node, Optimization.AutoZygote())
     opt_prob = OptimizationProblem(opt_f, ps, nothing)
 
-    Zygote.gradient(first ∘ opt_node, ps, nothing)
+    Zygote.gradient(first ∘ opt_node, ps, nothing, u0, target)
     @printf "[%s] Gradient Computation Warmup for Single Shooting Completed.\n" string(now())
 
     cb_ss = init_callback(
@@ -155,8 +168,8 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
     if !iszero(single_shooting_maxiters[1])
         tprev[] = timer[]
         timer[] = time()
-        opt_result = Optimization.solve(opt_prob, last(optimisers_solver); callback=cb_ss,
-            maxiters=single_shooting_maxiters[1])
+        opt_result = Optimization.solve(opt_prob, last(optimisers_solver),
+            ncycle(dataloader, single_shooting_maxiters[1]); callback=cb_ss)
         timer[] = time() - timer[] + tprev[]
         ps = opt_result.u
     end
@@ -171,8 +184,8 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
             opt_prob = OptimizationProblem(opt_f, ps, nothing)
             tprev[] = timer[]
             timer[] = time()
-            opt_result = Optimization.solve(opt_prob, last(optim_solver); callback=cb_ss,
-                maxiters=single_shooting_maxiters[2], allow_f_increases=true)
+            opt_result = Optimization.solve(opt_prob, last(optim_solver),
+                ncycle(dataloader, single_shooting_maxiters[2]); callback=cb_ss)
             timer[] = time() - timer[] + tprev[]
             ps = opt_result.u
         end
@@ -183,7 +196,8 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
             @printf "\n[%s] Single Shooting Training Completed. Maxiters reached.\n\n" string(now())
         end
     end
-    cb_ss((; original=nothing, u=ps, iter=-1), opt_node(ps, nothing)..., timer[])
+    cb_ss(
+        (; original=nothing, u=ps, iter=-1), opt_node(ps, nothing, u0, target)..., timer[])
     println()
 
     if st_fixed_type === Val(true)
@@ -198,19 +212,22 @@ function loss_neuralode_multiple_shooting(model, u0, target, ps; tsteps, n_shoot
     loss = eltype(u0)(0)
     for i in eachindex(preds)
         loss += mean(
-            abs, vec(selectdim(preds[i], 1, 1:(size(target[i], 1)))) .- vec(target[i]))
+            abs2, vec(selectdim(preds[i], 1, 1:(size(target[i], 1)))) .- vec(target[i]))
     end
     loss /= length(preds)
     return loss + loss_ms, loss, loss_ms
 end
 
 function loss_neuralode(model, u0, target, ps)
-    preds = model(u0, ps).u
-    loss = eltype(u0)(0)
+    sol = model(u0, ps)
+    preds = sol.u
+    T = eltype(u0)
+    length(preds) == 1 && return T(Inf), T(Inf), zero(T)
+    loss = T(0)
     for i in eachindex(preds)
         loss += mean(
-            abs, vec(selectdim(preds[i], 1, 1:(size(target[i], 1)))) .- vec(target[i]))
+            abs2, vec(selectdim(preds[i], 1, 1:(size(target[i], 1)))) .- vec(target[i]))
     end
     loss /= length(preds)
-    return loss, loss, zero(eltype(u0))
+    return loss, loss, zero(T)
 end

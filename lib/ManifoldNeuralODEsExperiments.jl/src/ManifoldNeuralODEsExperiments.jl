@@ -1,8 +1,11 @@
 module ManifoldNeuralODEsExperiments
 
+using Adapt: Adapt
 using BatchedRoutines: BatchedRoutines, UniformBlockDiagonalOperator
 using ConcreteStructs: @concrete
 using FastClosures: @closure
+using Functors: Functors
+using IterTools: IterTools, ncycle
 using MLUtils: fill_like, zeros_like
 using Random: AbstractRNG
 using StableRNGs: StableRNG

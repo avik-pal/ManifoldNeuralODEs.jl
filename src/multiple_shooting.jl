@@ -24,7 +24,7 @@ end
     failed = any(i -> length(sols[i]) != length(ranges[i]), 1:length(ranges))
 
     if failed
-        @warn "Multiple shooting failed. Returning zero predictions."
+        @warn "Multiple shooting failed. Returning zero predictions." maxlog=1
         z0 = zero(first(target))
         predictions = mapreduce(
             ((i, sol),) -> begin
