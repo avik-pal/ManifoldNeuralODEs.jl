@@ -6,8 +6,8 @@ function init_callback(print_freq, timer, iter, plotting_callback,
         if state.iter < 0 || state.iter % print_freq == 1
             time_elapsed = ifelse(
                 override_timer === nothing, time() - timer[] + tprev[], override_timer)
-            @printf "%25s\t%18s\tTotal Iter: %05d\tCur. Iter: %05d\tLoss: %12g\tLoss MS: %12g\tTime Elapsed: %12fs  \tTime Per Iteration: %12.10fs\n" name mode iter[] state.iter loss_main loss_ms time_elapsed ((time_elapsed -
-                                                                                                                                                                                                                   prev_timer[])/min(
+            @printf "[%s] %25s\t%18s\tTotal Iter: %05d\tCur. Iter: %05d\tLoss: %12g\tLoss MS: %12g\tTime Elapsed: %12fs  \tTime Per Iteration: %12.10fs\n" string(now()) name mode iter[] state.iter loss_main loss_ms time_elapsed ((time_elapsed -
+                                                                                                                                                                                                                                      prev_timer[])/min(
                 iter[] + 1, print_freq))
             override_timer === nothing && (prev_timer[] = time_elapsed)
             plotting_callback(state, loss, loss_main, loss_ms; doplot, iter)

@@ -3,6 +3,7 @@ using BatchedRoutines, Lux, ManifoldNeuralODEs, Random, SciMLSensitivity, Stable
 using ArrayInterface: aos_to_soa
 using SimpleChains: static
 using LineSearches: BackTracking
+using CairoMakie, LinearAlgebra
 
 begin
     problem_setup = ProblemSetup(DCDCConverter, 12345, Float64, 40)
@@ -36,38 +37,21 @@ begin
     n_hidden = 2
     hidden_dims = 64
 
-    model_part = Chain(Dense(4 => hidden_dims, tanh),
-        [Dense(hidden_dims, hidden_dims, tanh) for _ in 1:(n_hidden - 1)]...,
+    model_part = Chain(Dense(4 => hidden_dims, gelu),
+        [Dense(hidden_dims, hidden_dims, gelu) for _ in 1:(n_hidden - 1)]...,
         Dense(hidden_dims => 3))
 
-    # smodel_part_1 = ToSimpleChainsAdaptor((static(model_part[1].in_dims),), true)(model_part)
-    # smodel_part_2 = ToSimpleChainsAdaptor((static(model_part[1].in_dims),), true)(model_part)
     smodel_part = ToSimpleChainsAdaptor((static(model_part[1].in_dims),), true)(model_part)
 
-    model = @compact(;
-        # smodel_part_1,
-        # smodel_part_2,
-        main_model=smodel_part,
+    model = @compact(; main_model=smodel_part,
         period=problem_setup.system.period,
         μ=problem_setup.system.μ,
-        # C₁=problem_setup.system.C₁,
-        # C₂=problem_setup.system.C₂,
-        # L₃=problem_setup.system.L₃, 
         dispatch=:TDConverter) do u::ManifoldNeuralODEs.ArrayAndTime
         T = eltype(u.array)
         s = ((u.time % period) ≥ μ * period)
         sf = aos_to_soa(ManifoldNeuralODEs.fill_like(u.array, T(s), (1, size(u.array, 2))))
         x_ = vcat(u.array, sf)
         return main_model(x_)
-        # if s
-        #     return smodel_part_1(u.array)
-        # else
-        #     return smodel_part_2(u.array)
-        # end
-        # return ifelse((u.time % period) ≥ μ * period, smodel_part_1, smodel_part_2)(u.array)
-        # Y₁, Y₂, Y₃ = eachrow((ifelse(
-        #     (u.time % period) ≥ μ * period, smodel_part_1, smodel_part_2)(u.array)))
-        # return Lux.__stack1((Y₁ ./ C₁, Y₂ ./ C₂, Y₃ ./ L₃))
     end
 
     function Lux.apply(layer::CompactLuxLayer{:TDConverter},
@@ -80,18 +64,19 @@ end
 # Config
 begin
     minibatch_size = 40
+    n_shoots = 20
 
     start_lr = 5.0e-3
-    end_lr = 1.0e-4
-    total_epochs1 = 250
-    lr_sched1 = Exp(start_lr,
-        typeof(start_lr)((end_lr /
-                          start_lr)^(1 / (total_epochs1 * length(Iterators.partition(
-            1:size(problem_setup.u0, 2), minibatch_size)) - 1))))
-
-    start_lr = 1.0e-4
     end_lr = 1.0e-5
-    total_epochs2 = 1000
+    total_epochs1 = 1000
+    lr_sched1 = CosAnneal(start_lr,
+        end_lr,
+        total_epochs1 *
+        length(Iterators.partition(1:size(problem_setup.u0, 2), minibatch_size)) - 1)
+
+    start_lr = 1.0e-5
+    end_lr = 1.0e-5
+    total_epochs2 = 500
     lr_sched2 = Exp(start_lr,
         typeof(start_lr)((end_lr /
                           start_lr)^(1 / (total_epochs2 * length(Iterators.partition(
@@ -112,47 +97,133 @@ end
 begin
     node = NeuralODE(
         model, extrema(tsteps), Tsit5(); abstol=1e-6, reltol=1e-3, saveat=tsteps,
-        sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP()))
+        sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(false)))
     node_test = NeuralODE(
         model, target_tspan, Vern7(); abstol=1e-6, reltol=1e-6, tstops=test_tsteps)
 
-    trained_node = train_model(
-        node, Xoshiro(0), problem_setup.u0, target_points, tsteps; model_test=node_test,
-        test_tsteps, name="Vanilla NODE", single_shooting_threshold=1e-7,
-        print_freq=50, optimisers_solver, optimisers_scheduler, minibatch_size,
-        single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots=15)
+    trained_node = train_model(node, Xoshiro(0), problem_setup.u0, target_points, tsteps;
+        model_test=node_test, test_tsteps, name="Vanilla NODE",
+        single_shooting_threshold=1e-7, print_freq=50, optimisers_solver,
+        optimisers_scheduler, minibatch_size, multiple_shooting_factor=1000,
+        single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots)
 end
 
 ## Stabilized NODE
 begin
-    snode = StabilizedNeuralODE(model, constraints, 1.0, extrema(tsteps), Tsit5();
-        manifold_jacobian=constraints_jacobian, saveat=tsteps,
-        sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP()),
+    snode = StabilizedNeuralODE(model, constraints, 1.0, extrema(tsteps),
+        Tsit5(); manifold_jacobian=constraints_jacobian, saveat=tsteps,
+        sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(false)),
         abstol=1e-6, reltol=1e-3)
     snode_test = StabilizedNeuralODE(
         model, constraints, 1.0, target_tspan, Vern7(); abstol=1e-6, reltol=1e-6)
 
-    trained_snode = train_model(
-        snode, Xoshiro(0), problem_setup.u0, target_points, tsteps; model_test=snode_test,
-        test_tsteps, name="Stabilized NODE", single_shooting_threshold=1e-7,
-        print_freq=50, optimisers_solver, optimisers_scheduler, minibatch_size,
-        single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots=15)
+    trained_snode = train_model(snode, Xoshiro(0), problem_setup.u0, target_points, tsteps;
+        model_test=snode_test, test_tsteps, name="Stabilized NODE",
+        single_shooting_threshold=1e-7, print_freq=50, optimisers_solver,
+        optimisers_scheduler, minibatch_size, multiple_shooting_factor=1000,
+        single_shooting_maxiters, constraints, multiple_shooting_maxiters, n_shoots)
 end
 
 ## Manifold
 begin
     mnode = ManifoldProjectedNeuralODE(
         model, constraints, extrema(tsteps), Tsit5(); abstol=1e-6, reltol=1e-3,
-        saveat=tsteps, sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP()),
-        manifold_jacobian=constraints_jacobian, verbose=true,
+        saveat=tsteps, sensealg=InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(false)),
+        manifold_jacobian=constraints_jacobian, verbose=false,
         projection_kwargs=(; abstol=1e-6, reltol=1e-6))
     mnode_test = ManifoldProjectedNeuralODE(
         model, constraints, target_tspan, Vern7(); abstol=1e-6, tstops=test_tsteps,
         reltol=1e-6, projection_kwargs=(; abstol=1e-6, reltol=1e-6))
 
-    trained_mnode = train_model(
-        mnode, Xoshiro(0), problem_setup.u0, target_points, tsteps; model_test=mnode_test,
-        test_tsteps, name="Manifold Projected NODE", single_shooting_threshold=1e-7,
-        print_freq=50, optimisers_solver, optimisers_scheduler, single_shooting_maxiters,
-        constraints, multiple_shooting_maxiters, n_shoots=15, minibatch_size)
+    trained_mnode = train_model(mnode, Xoshiro(0), problem_setup.u0, target_points, tsteps;
+        model_test=mnode_test, test_tsteps, name="Manifold Projected NODE",
+        single_shooting_threshold=1e-7, print_freq=50,
+        optimisers_solver, optimisers_scheduler, single_shooting_maxiters,
+        constraints, multiple_shooting_maxiters, n_shoots,
+        minibatch_size, multiple_shooting_factor=1000)
+end
+
+# Predictions
+begin
+    st = Lux.initialstates(Xoshiro(0), model)
+
+    final_test_tspan = (0.0, 500.0)
+    final_test_tsteps = first(final_test_tspan):(problem_setup.Δt):last(final_test_tspan)
+
+    sol_full_trajectory_final = solve(
+        remake(prob_ground_truth; tspan=final_test_tspan), Vern9();
+        tstops=final_test_tsteps, saveat=final_test_tsteps,
+        callback=cb_ground_truth, abstol=1e-12, reltol=1e-12)
+
+    true_trajectory = sol_full_trajectory_final(final_test_tsteps)
+
+    node_trajectory = ManifoldNeuralODEs._update_tspan_saveat(
+        trained_node, final_test_tspan, final_test_tsteps)(problem_setup.u0)(final_test_tsteps)
+    snode_trajectory = ManifoldNeuralODEs._update_tspan_saveat(
+        trained_snode, final_test_tspan, final_test_tsteps)(problem_setup.u0)(final_test_tsteps)
+    mnode_trajectory = ManifoldNeuralODEs._update_tspan_saveat(
+        trained_mnode, final_test_tspan, final_test_tsteps)(problem_setup.u0)(final_test_tsteps)
+
+    @inline function compute_rel_error(traj_pred, traj_true)
+        err = Vector{Float64}(undef, length(traj_pred))
+        for i in eachindex(err)
+            err[i] = norm(traj_pred.u[i] .- traj_true.u[i]) ./ norm(traj_true.u[i])
+        end
+        return err
+    end
+
+    node_error = compute_rel_error(node_trajectory, true_trajectory)[2:end]
+    snode_error = compute_rel_error(snode_trajectory, true_trajectory)[2:end]
+    mnode_error = compute_rel_error(mnode_trajectory, true_trajectory)[2:end]
+
+    L0 = constraints(problem_setup.u0, 0.0)
+
+    M_node = constraints.(node_trajectory.u, final_test_tsteps) .- (L0,)
+    M_snode = constraints.(snode_trajectory.u, final_test_tsteps) .- (L0,)
+    M_mnode = constraints.(mnode_trajectory.u, final_test_tsteps) .- (L0,)
+end
+
+begin
+    begin
+        fig = Figure(; size=(800, 600))
+        ax = Axis(fig[1, 1]; xlabel="Time", ylabel="Relative Error", yscale=log10)
+
+        l1 = lines!(ax, final_test_tsteps[2:end], node_error;
+            label="Vanilla NODE", color=(:blue, 0.75))
+        l2 = lines!(ax, final_test_tsteps[2:end], snode_error;
+            label="Stabilized NODE", color=(:red, 0.75))
+        l3 = lines!(ax, final_test_tsteps[2:end], mnode_error;
+            label="Manifold Projected NODE", color=(:green, 0.75))
+
+        ax = Axis(fig[1, 2]; xlabel="Time",
+            ylabel=L"||\mathcal{M}(u(t), t)||_2", yaxisposition=:right)
+
+        l4 = lines!(
+            ax, final_test_tsteps, norm.(M_node); label="Vanilla NODE", color=(:blue, 0.75))
+        l5 = lines!(ax, final_test_tsteps, norm.(M_snode);
+            label="Stabilized NODE", color=(:red, 0.75))
+        l6 = lines!(ax, final_test_tsteps, norm.(M_mnode);
+            label="Manifold Projected NODE", color=(:green, 0.75))
+
+        axislegend(ax; position=:rc)
+
+        ax = Axis(fig[2, :]; ylabel="Voltage", xlabel="Time")
+
+        lines!(ax, final_test_tsteps, getindex.(node_trajectory.u, 1);
+            label="Vanilla NODE", color=(:blue, 0.75))
+        lines!(ax, final_test_tsteps, getindex.(snode_trajectory.u, 1);
+            label="Stabilized NODE", color=(:red, 0.75))
+        lines!(ax, final_test_tsteps, getindex.(mnode_trajectory.u, 1);
+            label="Manifold Projected NODE", color=(:green, 0.75))
+        lines!(ax, final_test_tsteps, getindex.(true_trajectory.u, 1);
+            label="Ground Truth", color=(:black, 0.75))
+
+        fig[0, :] = Label(fig, "DC to DC Converter Problem"; font=:bold, fontsize=20, tellwidth=false)
+
+        fig
+    end
+
+    save("dc_converter_problem.pdf", fig)
+
+    fig
 end

@@ -43,7 +43,7 @@ function ProblemSetup(::Type{DCDCConverter}, rng::AbstractRNG, ::Type{T},
     ra = DCDCConverter()
     u₀ = initial_conditions(rng, ra, N)
     p = nothing
-    tspan = (0.0, 10.0)
+    tspan = (0.0, 15.0)
     Δt = 0.1
     tspan_target = (0.0, 80.0)
     return ProblemSetup(ra, rng, u₀, p, tspan, Δt, tspan_target)
