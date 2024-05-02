@@ -7,9 +7,9 @@ using ManifoldNeuralODEs: ManifoldNeuralODEs, SimpleManifoldProjection
 using ManifoldNeuralODEsExperiments: ManifoldNeuralODEsExperiments, ExperimentConfig,
                                      concretetize_experiment_config, TwoBodyProblem,
                                      plot_trajectory
-using OrdinaryDiffEq: remake, ODEProblem, Tsit5, Vern7, Vern9
+using OrdinaryDiffEq: remake, ODEProblem, Tsit5, Vern7, Vern9, VCAB3
 using Printf: @sprintf
-using SciMLSensitivity: ReverseDiffVJP, InterpolatingAdjoint
+using SciMLSensitivity: ReverseDiffVJP, InterpolatingAdjoint, BacksolveAdjoint
 using SimpleConfig: define_configuration
 
 # Setup the Problem Configuration
@@ -68,29 +68,29 @@ function build_model(
         error("Augment Dim not implemented yet")
     end
 
-    sensealg = InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(true))
+    sensealg = BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true))
     if cfg.model == "node"
-        node = ManifoldNeuralODEs.NeuralODE(model, extrema(tsteps), Tsit5(); abstol=1e-6,
+        node = ManifoldNeuralODEs.NeuralODE(model, extrema(tsteps), Tsit5(); abstol=1e-5,
             reltol=1e-3, saveat=tsteps, sensealg)
         node_test = ManifoldNeuralODEs.NeuralODE(
             model, target_tspan, Vern7(); abstol=1e-6, reltol=1e-6)
     elseif cfg.model == "hnode"
         node = ManifoldNeuralODEs.NeuralHamiltonianODE(
-            model, extrema(tsteps), Tsit5(); abstol=1e-6,
+            model, extrema(tsteps), Tsit5(); abstol=1e-5,
             reltol=1e-3, saveat=tsteps, sensealg)
         node_test = ManifoldNeuralODEs.NeuralHamiltonianODE(
             model, target_tspan, Vern7(); abstol=1e-6, reltol=1e-6)
     elseif cfg.model == "mnode"
         node = ManifoldNeuralODEs.ManifoldProjectedNeuralODE(
-            model, constraints, extrema(tsteps), Tsit5(); abstol=1e-6,
+            model, constraints, extrema(tsteps), Tsit5(); abstol=1e-5,
             manifold_jacobian=constraints_jacobian, reltol=1e-3, saveat=tsteps,
-            sensealg, projection_kwargs=(; abstol=1e-5, reltol=1e-5))
+            sensealg, projection_kwargs=(; abstol=1e-3, reltol=1e-3))
         node_test = ManifoldNeuralODEs.ManifoldProjectedNeuralODE(
             model, constraints, target_tspan, Vern7(); abstol=1e-6,
             reltol=1e-6, projection_kwargs=(; abstol=1e-6, reltol=1e-6))
     elseif cfg.model == "snode"
         node = ManifoldNeuralODEs.StabilizedNeuralODE(
-            model, constraints, 1.0, extrema(tsteps), Tsit5(); abstol=1e-6, reltol=1e-3,
+            model, constraints, 1.0, extrema(tsteps), Tsit5(); abstol=1e-5, reltol=1e-3,
             manifold_jacobian=constraints_jacobian, saveat=tsteps, sensealg)
         node_test = ManifoldNeuralODEs.StabilizedNeuralODE(
             model, constraints, 1.0, target_tspan, Vern7(); abstol=1e-6, reltol=1e-6)

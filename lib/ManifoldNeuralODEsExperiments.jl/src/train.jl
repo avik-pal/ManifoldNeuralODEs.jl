@@ -1,17 +1,20 @@
-function init_callback(print_freq, timer, iter, plotting_callback,
-        scheduler, threshold, plot_every, tprev, name, mode)
+function init_callback(print_freq, timer, iter, plotting_callback, scheduler,
+        threshold, plot_every, tprev, name, mode, df)
     prev_timer = Ref(0.0)
     return (state, loss, loss_main, loss_ms, override_timer=nothing) -> begin
         t1 = time()
-        if state.iter < 0 || state.iter % print_freq == 1
+        if state.iter < 0 || state.iter % print_freq == 1 || override_timer !== nothing
             time_elapsed = ifelse(
                 override_timer === nothing, time() - timer[] + tprev[], override_timer)
-            @info @sprintf "[%s] %25s\t%18s\tTotal Iter: %05d\tCur. Iter: %05d\tLoss: %12g\tLoss MS: %12g\tTime Elapsed: %12fs  \tTime Per Iteration: %12.10fs\n" string(now()) name mode iter[] state.iter loss_main loss_ms time_elapsed ((time_elapsed -
-                                                                                                                                                                                                                                             prev_timer[])/min(
-                iter[] + 1, print_freq))
+            time_per_iteration = (time_elapsed - prev_timer[]) / min(iter[] + 1, print_freq)
+            @info @sprintf "[%s] %25s\t%18s\tTotal Iter: %05d\tCur. Iter: %05d\tLoss: %12g\tLoss MS: %12g\tTime Elapsed: %12fs  \tTime Per Iteration: %12.10fs\n" string(now()) name mode iter[] state.iter loss_main loss_ms time_elapsed time_per_iteration
+            push!(df,
+                [mode, iter[], state.iter, loss_main,
+                    loss_ms, time_elapsed, time_per_iteration])
+
             override_timer === nothing && (prev_timer[] = time_elapsed)
-            plotting_callback(
-                state, loss, loss_main, loss_ms; doplot=state.iter % plot_every == 1, iter)
+            plotting_callback(state, loss, loss_main, loss_ms;
+                doplot=override_timer !== nothing || (state.iter % plot_every == 1), iter)
         end
         if state.original isa NamedTuple ||
            state.original isa Optimisers.Leaf && scheduler !== nothing
@@ -26,7 +29,6 @@ function init_callback(print_freq, timer, iter, plotting_callback,
 end
 
 # TODO: Validation
-# TODO: Save the logs to a file
 function train_model(
         model, u0, target, tsteps, cfg::ExperimentConfig; plotting_callback=nothing,
         test_tsteps=nothing, reinit_params::RP=(rng, x) -> x,
@@ -65,6 +67,9 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
         ps = ComponentArray(ps_resume) |> eltype_fn
     end
     ps = reinit_params(rng, ps)
+
+    df = DataFrame(; mode=String[], total_iters=Int[], current_iter=Int[], loss=Float64[],
+        loss_ms=Float64[], time_elapsed=Float64[], time_per_iteration=Float64[])
 
     @info @sprintf "[%s] Training Setup:\n" string(now())
     @info @sprintf "[%s] \t %20s => %s\n" string(now()) "# Parameters" length(ps)
@@ -127,7 +132,7 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
     tprev = Ref(0.0)
     cb_ms = init_callback(
         print_freq, timer, iter, plotting_callback, optimisers_scheduler[1],
-        multiple_shooting_threshold, plot_every, tprev, name, "Multiple Shooting")
+        multiple_shooting_threshold, plot_every, tprev, name, "Multiple Shooting", df)
 
     @info @sprintf "[%s] Multiple Shooting Training Started.\n" string(now())
     println()
@@ -141,8 +146,9 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
         ps = opt_result.u
     end
 
+    println()
     if iter[] < multiple_shooting_maxiters[1]
-        @info @sprintf "\n[%s] Multiple Shooting Training Completed. Converged to below threshold.\n" string(now())
+        @info @sprintf "[%s] Multiple Shooting Training Completed. Converged to below threshold.\n" string(now())
     else
         if !iszero(multiple_shooting_maxiters[2])
             opt_prob = OptimizationProblem(opt_f, ps, nothing)
@@ -156,9 +162,9 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
         end
 
         if iter[] - multiple_shooting_maxiters[1] < multiple_shooting_maxiters[2]
-            @info @sprintf "\n[%s] Multiple Shooting Training Completed.\n" string(now())
+            @info @sprintf "[%s] Multiple Shooting Training Completed.\n" string(now())
         else
-            @info @sprintf "\n[%s] Multiple Shooting Training Completed. Maxiters reached.\n" string(now())
+            @info @sprintf "[%s] Multiple Shooting Training Completed. Maxiters reached.\n" string(now())
         end
     end
     println()
@@ -177,7 +183,7 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
 
     cb_ss = init_callback(
         print_freq, timer, iter, plotting_callback, optimisers_scheduler[2],
-        single_shooting_threshold, plot_every, tprev, name, "Single Shooting")
+        single_shooting_threshold, plot_every, tprev, name, "Single Shooting", df)
 
     @info @sprintf "[%s] Single Shooting Training Started.\n" string(now())
     println()
@@ -191,11 +197,12 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
         ps = opt_result.u
     end
 
+    println()
     if iter[] <
        single_shooting_maxiters[1] +
        multiple_shooting_maxiters[1] +
        multiple_shooting_maxiters[2]
-        @info @sprintf "\n[%s] Single Shooting Training Completed. Converged to below threshold.\n" string(now())
+        @info @sprintf "[%s] Single Shooting Training Completed. Converged to below threshold.\n" string(now())
     else
         if !iszero(single_shooting_maxiters[2])
             opt_prob = OptimizationProblem(opt_f, ps, nothing)
@@ -208,9 +215,9 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
         end
 
         if iter[] - single_shooting_maxiters[1] < single_shooting_maxiters[2]
-            @info @sprintf "\n[%s] Single Shooting Training Completed.\n" string(now())
+            @info @sprintf "[%s] Single Shooting Training Completed.\n" string(now())
         else
-            @info @sprintf "\n[%s] Single Shooting Training Completed. Maxiters reached.\n" string(now())
+            @info @sprintf "[%s] Single Shooting Training Completed. Maxiters reached.\n" string(now())
         end
     end
     println()
@@ -224,6 +231,11 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
     ps_trained = ps
     JLD2.@save save_path {compress = true} ps_trained st_trained
     @info @sprintf "[%s] Model Saved to %s\n" string(now()) save_path
+
+    # Save the logs to a file
+    save_path = joinpath(expt_dir, "training_logs.csv")
+    CSV.write(save_path, df)
+    @info @sprintf "[%s] Training Logs Saved to %s\n" string(now()) save_path
 
     if st_fixed_type === Val(true)
         return StatefulLuxLayer(model, ps, model_st.st; st_fixed_type)

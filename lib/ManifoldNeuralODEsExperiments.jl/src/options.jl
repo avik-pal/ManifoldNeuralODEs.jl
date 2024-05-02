@@ -106,8 +106,9 @@ function construct_base_model(cfg::BaseMLPConfig, in_dims::Int, out_dims::Int)
         [Dense(cfg.hidden_dims, cfg.hidden_dims, act) for _ in 1:(cfg.hidden_layers - 1)]...,
         Dense(cfg.hidden_dims, out_dims))
 
-    return cfg.use_simple_chains ? ToSimpleChainsAdaptor((static(in_dims),), true)(model) :
-           model
+    # return cfg.use_simple_chains ? ToSimpleChainsAdaptor((static(in_dims),), true)(model) :
+    #        model
+    return model
 end
 
 # Configuration for Training
@@ -152,7 +153,7 @@ end
     model::String
     augment_dim::Int = 0
 
-    experiment_number::Int = -1  # When running multiple experiments we pin the threads to avoid interference
+    experiment_number::Int = -1
 
     name::String = "manifold_neural_odes_experiment"
     seed::Int = 0
@@ -173,6 +174,16 @@ function concretetize_experiment_config(cfg::ExperimentConfig)
     mkpath(expt_dir)
     @info @sprintf "[%s] Experiment Directory: %s\n" string(now()) expt_dir
     cfg.directory = expt_dir
+
+    # Pin the threads to avoid interference
+    if cfg.experiment_number > 0
+        ThreadPinning.pinthreads(collect(Iterators.partition(
+            0:ThreadPinning.ncputhreads(), Threads.nthreads()))[cfg.experiment_number])
+    end
+
+    LinearAlgebra.BLAS.set_num_threads(min(
+        Threads.nthreads() ÷ 2, LinearAlgebra.BLAS.get_num_threads()))
+    ThreadPinning.threadinfo(; blas=true)
 
     @info @sprintf "[%s] Experiment Configuration:\n" string(now())
     pprint(cfg; indent=4) # Pretty Print the configuration

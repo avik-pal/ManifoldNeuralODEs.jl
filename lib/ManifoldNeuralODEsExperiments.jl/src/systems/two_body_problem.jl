@@ -35,7 +35,7 @@ function ProblemSetup(::Type{TwoBodyProblem}, rng::AbstractRNG, ::Type{T},
     u₀ = initial_conditions(rng, tb, N)
     H = hamiltonian(tb, u₀)
     Δt = 0.1
-    period = maximum(@. 2π * (2 * abs(H))^(-3 / 2)) + Δt
+    period = maximum(@. 2π * (2 * abs(H))^(-3 / 2)) * 2 + Δt
     p = nothing
     tspan = (0.0, period)
     tspan_target = (0.0, 150.0)
