@@ -163,7 +163,7 @@ end
 function concretetize_experiment_config(cfg::ExperimentConfig)
     expt_dir = cfg.directory
     endswith(expt_dir, "xxxx") && (expt_dir = replace(expt_dir,
-        "xxxx" => cfg.name *
+        "xxxx" => cfg.model *
                   "_augmentdim_" *
                   string(cfg.augment_dim) *
                   "_seed_" *
