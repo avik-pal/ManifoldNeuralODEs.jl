@@ -220,9 +220,8 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
 
     # Save the model
     save_path = joinpath(expt_dir, "trained_model.jld2")
-    st_trained = (st_fixed_type === Val(true) ? model_st.st : model_st.st_any) |>
-                 cpu_device()
-    ps_trained = ps |> cpu_device()
+    st_trained = (st_fixed_type === Val(true) ? model_st.st : model_st.st_any)
+    ps_trained = ps
     JLD2.@save save_path {compress = true} ps_trained st_trained
     @info @sprintf "[%s] Model Saved to %s\n" string(now()) save_path
 
