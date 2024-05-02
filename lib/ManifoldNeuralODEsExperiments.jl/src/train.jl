@@ -1,16 +1,17 @@
 function init_callback(print_freq, timer, iter, plotting_callback,
-        scheduler, threshold, doplot, tprev, name, mode)
+        scheduler, threshold, plot_every, tprev, name, mode)
     prev_timer = Ref(0.0)
     return (state, loss, loss_main, loss_ms, override_timer=nothing) -> begin
         t1 = time()
         if state.iter < 0 || state.iter % print_freq == 1
             time_elapsed = ifelse(
                 override_timer === nothing, time() - timer[] + tprev[], override_timer)
-            @printf "[%s] %25s\t%18s\tTotal Iter: %05d\tCur. Iter: %05d\tLoss: %12g\tLoss MS: %12g\tTime Elapsed: %12fs  \tTime Per Iteration: %12.10fs\n" string(now()) name mode iter[] state.iter loss_main loss_ms time_elapsed ((time_elapsed -
-                                                                                                                                                                                                                                      prev_timer[])/min(
+            @info @sprintf "[%s] %25s\t%18s\tTotal Iter: %05d\tCur. Iter: %05d\tLoss: %12g\tLoss MS: %12g\tTime Elapsed: %12fs  \tTime Per Iteration: %12.10fs\n" string(now()) name mode iter[] state.iter loss_main loss_ms time_elapsed ((time_elapsed -
+                                                                                                                                                                                                                                             prev_timer[])/min(
                 iter[] + 1, print_freq))
             override_timer === nothing && (prev_timer[] = time_elapsed)
-            plotting_callback(state, loss, loss_main, loss_ms; doplot, iter)
+            plotting_callback(
+                state, loss, loss_main, loss_ms; doplot=state.iter % plot_every == 1, iter)
         end
         if state.original isa NamedTuple ||
            state.original isa Optimisers.Leaf && scheduler !== nothing
@@ -25,8 +26,21 @@ function init_callback(print_freq, timer, iter, plotting_callback,
 end
 
 # TODO: Validation
-function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print_freq=10,
-        doplot=true, ps_resume=nothing, single_shooting_threshold=nothing,
+# TODO: Save the logs to a file
+function train_model(
+        model, u0, target, tsteps, cfg::ExperimentConfig; plotting_callback=nothing,
+        test_tsteps=nothing, reinit_params::RP=(rng, x) -> x,
+        ps_resume=nothing, model_test=nothing, constraints=nothing) where {RP}
+    rng = StableRNG(cfg.seed)
+    training_kwargs = construct_training_kwargs(cfg.training, u0)
+    return train_model(
+        model, rng, u0, target, tsteps; plotting_callback, test_tsteps, reinit_params,
+        ps_resume, expt_dir=cfg.directory, model_test, constraints, training_kwargs...)
+end
+
+function train_model(model, rng::AbstractRNG, u0, target, tsteps;
+        name="", print_freq=10, plot_every=print_freq, expt_dir=tempname(),
+        ps_resume=nothing, single_shooting_threshold=nothing,
         multiple_shooting_threshold=single_shooting_threshold,
         n_shoots::Int=3, multiple_shooting_factor=100,
         multiple_shooting_maxiters=(250, 0), single_shooting_maxiters=(750, 50),
@@ -38,7 +52,7 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
         test_tsteps=nothing, minibatch_size::Int=size(u0, 2),
         eltype_fn::EF=Lux.f64, reinit_params::RP=(rng, x) -> x) where {EF, RP}
     if length(name) > 0
-        @printf "[%s] Training %s.\n" string(now()) name
+        @info @sprintf "[%s] Training %s.\n" string(now()) name
     end
 
     ps, st = Lux.setup(rng, model) |> eltype_fn
@@ -47,36 +61,36 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
     if ps_resume === nothing
         ps = ComponentArray(ps)
     else
-        @printf "[%s] Resuming Training.\n" string(now())
+        @info @sprintf "[%s] Resuming Training.\n" string(now())
         ps = ComponentArray(ps_resume) |> eltype_fn
     end
     ps = reinit_params(rng, ps)
 
-    @printf "[%s] Training Setup:\n" string(now())
-    @printf "[%s] \t %20s => %s\n" string(now()) "# Parameters" length(ps)
+    @info @sprintf "[%s] Training Setup:\n" string(now())
+    @info @sprintf "[%s] \t %20s => %s\n" string(now()) "# Parameters" length(ps)
     if hasfield(typeof(st), :₋₋₋kwargs₋₋₋)
         for kws in values(st.₋₋₋kwargs₋₋₋)
             for (k, v) in pairs(kws)
-                @printf "[%s] \t %20s => %s\n" string(now()) k sprint(
+                @info @sprintf "[%s] \t %20s => %s\n" string(now()) k sprint(
                     show, v; context=(:compact => true, :limit => true))
             end
         end
-        @printf "[%s] \t %20s => %s\n" string(now()) "MiniBatch Size" minibatch_size
-        @printf "[%s] \t %20s => %s\n" string(now()) "N shoots" n_shoots
+        @info @sprintf "[%s] \t %20s => %s\n" string(now()) "MiniBatch Size" minibatch_size
+        @info @sprintf "[%s] \t %20s => %s\n" string(now()) "N shoots" n_shoots
     end
 
     if hasfield(typeof(st_test), :₋₋₋kwargs₋₋₋)
-        @printf "[%s] Inference Setup:\n" string(now())
+        @info @sprintf "[%s] Inference Setup:\n" string(now())
         for kws in values(st_test.₋₋₋kwargs₋₋₋)
             for (k, v) in pairs(kws)
-                @printf "[%s] \t %20s => %s\n" string(now()) k sprint(
+                @info @sprintf "[%s] \t %20s => %s\n" string(now()) k sprint(
                     show, v; context=(:compact => true, :limit => true))
             end
         end
     end
 
     model_st(u0, ps)
-    @printf "[%s] Forward Pass Warmup Completed.\n" string(now())
+    @info @sprintf "[%s] Forward Pass Warmup Completed.\n" string(now())
 
     if plotting_callback === nothing
         if model_test !== nothing && test_tsteps !== nothing
@@ -84,9 +98,11 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
                 if doplot
                     sol = first(model_test(u0, state.u, st_test))
                     name_ = name * " (Iteration: $(iter[]))"
-                    display(plot_trajectory(
+                    fig = plot_trajectory(
                         test_tsteps, sol, name_; N=3, training_data=(target, tsteps),
-                        train_end=last(tsteps), constraints))
+                        train_end=last(tsteps), constraints)
+                    path = joinpath(expt_dir, "training_iteration_$(iter[]).pdf")
+                    save(path, fig)
                 end
             end
         else
@@ -99,22 +115,22 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
 
     # Training with Mutliple Shooting
     opt_node_ms = @closure (ps, _, u0_batch, target_batch) -> loss_neuralode_multiple_shooting(
-        # model_st, u0_batch, target_batch, ps; tsteps, n_shoots, λ=multiple_shooting_factor)
-        model_st, u0, target, ps; tsteps, n_shoots, λ=multiple_shooting_factor)
+        model_st, u0_batch, target_batch, ps; tsteps, n_shoots, λ=multiple_shooting_factor)
     opt_f = OptimizationFunction(opt_node_ms, Optimization.AutoZygote())
     opt_prob = OptimizationProblem(opt_f, ps, nothing)
 
     Zygote.gradient(first ∘ opt_node_ms, ps, nothing, u0, target)
-    @printf "[%s] Gradient Computation Warmup for Multiple Shooting Completed.\n" string(now())
+    @info @sprintf "[%s] Gradient Computation Warmup for Multiple Shooting Completed.\n" string(now())
 
     timer = Ref(0.0)
     iter = Ref(0)
     tprev = Ref(0.0)
     cb_ms = init_callback(
         print_freq, timer, iter, plotting_callback, optimisers_scheduler[1],
-        multiple_shooting_threshold, doplot, tprev, name, "Multiple Shooting")
+        multiple_shooting_threshold, plot_every, tprev, name, "Multiple Shooting")
 
-    @printf "[%s] Multiple Shooting Training Started.\n\n" string(now())
+    @info @sprintf "[%s] Multiple Shooting Training Started.\n" string(now())
+    println()
 
     if !iszero(multiple_shooting_maxiters[1])
         tprev[] = timer[]
@@ -126,7 +142,7 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
     end
 
     if iter[] < multiple_shooting_maxiters[1]
-        @printf "\n[%s] Multiple Shooting Training Completed. Converged to below threshold.\n\n" string(now())
+        @info @sprintf "\n[%s] Multiple Shooting Training Completed. Converged to below threshold.\n" string(now())
     else
         if !iszero(multiple_shooting_maxiters[2])
             opt_prob = OptimizationProblem(opt_f, ps, nothing)
@@ -140,30 +156,31 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
         end
 
         if iter[] - multiple_shooting_maxiters[1] < multiple_shooting_maxiters[2]
-            @printf "\n[%s] Multiple Shooting Training Completed.\n\n" string(now())
+            @info @sprintf "\n[%s] Multiple Shooting Training Completed.\n" string(now())
         else
-            @printf "\n[%s] Multiple Shooting Training Completed. Maxiters reached.\n\n" string(now())
+            @info @sprintf "\n[%s] Multiple Shooting Training Completed. Maxiters reached.\n" string(now())
         end
     end
+    println()
     cb_ms((; original=nothing, u=ps, iter=-1),
         opt_node_ms(ps, nothing, u0, target)..., timer[])
     println()
 
     # Training with Single Shooting
     opt_node = @closure (ps, _, u0_batch, target_batch) -> loss_neuralode(
-        # model_st, u0_batch, target_batch, ps)
-        model_st, u0, target, ps)
+        model_st, u0_batch, target_batch, ps)
     opt_f = OptimizationFunction(opt_node, Optimization.AutoZygote())
     opt_prob = OptimizationProblem(opt_f, ps, nothing)
 
     Zygote.gradient(first ∘ opt_node, ps, nothing, u0, target)
-    @printf "[%s] Gradient Computation Warmup for Single Shooting Completed.\n" string(now())
+    @info @sprintf "[%s] Gradient Computation Warmup for Single Shooting Completed.\n" string(now())
 
     cb_ss = init_callback(
         print_freq, timer, iter, plotting_callback, optimisers_scheduler[2],
-        single_shooting_threshold, doplot, tprev, name, "Single Shooting")
+        single_shooting_threshold, plot_every, tprev, name, "Single Shooting")
 
-    @printf "[%s] Single Shooting Training Started.\n\n" string(now())
+    @info @sprintf "[%s] Single Shooting Training Started.\n" string(now())
+    println()
 
     if !iszero(single_shooting_maxiters[1])
         tprev[] = timer[]
@@ -178,7 +195,7 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
        single_shooting_maxiters[1] +
        multiple_shooting_maxiters[1] +
        multiple_shooting_maxiters[2]
-        @printf "\n[%s] Single Shooting Training Completed. Converged to below threshold.\n\n" string(now())
+        @info @sprintf "\n[%s] Single Shooting Training Completed. Converged to below threshold.\n" string(now())
     else
         if !iszero(single_shooting_maxiters[2])
             opt_prob = OptimizationProblem(opt_f, ps, nothing)
@@ -191,14 +208,23 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps; name="", print
         end
 
         if iter[] - single_shooting_maxiters[1] < single_shooting_maxiters[2]
-            @printf "\n[%s] Single Shooting Training Completed.\n\n" string(now())
+            @info @sprintf "\n[%s] Single Shooting Training Completed.\n" string(now())
         else
-            @printf "\n[%s] Single Shooting Training Completed. Maxiters reached.\n\n" string(now())
+            @info @sprintf "\n[%s] Single Shooting Training Completed. Maxiters reached.\n" string(now())
         end
     end
+    println()
     cb_ss(
         (; original=nothing, u=ps, iter=-1), opt_node(ps, nothing, u0, target)..., timer[])
     println()
+
+    # Save the model
+    save_path = joinpath(expt_dir, "trained_model.jld2")
+    st_trained = (st_fixed_type === Val(true) ? model_st.st : model_st.st_any) |>
+                 cpu_device()
+    ps_trained = ps |> cpu_device()
+    JLD2.@save save_path {compress = true} ps_trained st_trained
+    @info @sprintf "[%s] Model Saved to %s\n" string(now()) save_path
 
     if st_fixed_type === Val(true)
         return StatefulLuxLayer(model, ps, model_st.st; st_fixed_type)

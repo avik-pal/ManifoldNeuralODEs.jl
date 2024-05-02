@@ -3,28 +3,34 @@ module ManifoldNeuralODEsExperiments
 using Adapt: Adapt
 using BatchedRoutines: BatchedRoutines, UniformBlockDiagonalOperator
 using ConcreteStructs: @concrete
+using Configurations: @option
 using FastClosures: @closure
 using Functors: Functors
 using IterTools: IterTools, ncycle
+using JLD2: JLD2
 using MLUtils: fill_like, zeros_like
 using Random: AbstractRNG
 using StableRNGs: StableRNG
 
-using Lux: Lux, StatefulLuxLayer
+using Lux: Lux, StatefulLuxLayer, ToSimpleChainsAdaptor, Chain, Dense
+using SimpleChains: static
 using ManifoldNeuralODEs: ManifoldNeuralODEs, multiple_shooting
 using ComponentArrays: ComponentArray
 
+using LineSearches: LineSearches
 using Optimization: Optimization, OptimizationFunction, OptimizationProblem
 using OptimizationOptimisers: Optimisers
 using OptimizationOptimJL: Optim
+using ParameterSchedulers: ParameterSchedulers
 using Zygote: Zygote
 
 using Dates: now
+using GarishPrint: pprint
 using LinearAlgebra: LinearAlgebra
-using Printf: @printf
+using Printf: @printf, @sprintf
 using Statistics: mean, median, var
 
-using CairoMakie: CairoMakie, Figure, Axis, @L_str
+using CairoMakie: CairoMakie, Figure, Axis, save, @L_str
 
 abstract type AbstractDynamicalSystem{T} <: Function end
 
@@ -53,6 +59,8 @@ end
         N::Union{Int, Nothing}) where {DS, T <: AbstractFloat}
     return ProblemSetup(DS, StableRNG(seed), T, N)
 end
+
+include("options.jl")
 
 include("systems/converter.jl")
 include("systems/double_pendulum.jl")
