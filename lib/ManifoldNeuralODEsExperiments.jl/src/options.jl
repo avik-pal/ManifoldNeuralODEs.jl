@@ -1,5 +1,5 @@
 # Configuration for the Optimiser: Seperate to allow sharing MS and SS code
-@option struct OptimisersOptimizerConfig
+@option mutable struct OptimisersOptimizerConfig
     name::String = "AdamW"
     lr_start::Float64 = 1.0e-3
     lr_end::Float64 = 1.0e-3
@@ -8,7 +8,7 @@
     maxiters::Int = 1000
 end
 
-@option struct OptimOptimizerConfig
+@option mutable struct OptimOptimizerConfig
     name::String = "LBFGS"
     line_search::String = "BackTracking"
     initial_stepnorm::Float64 = 1.0e-3
@@ -59,7 +59,7 @@ function construct_optimizer(cfg::OptimOptimizerConfig, nbatches::Int=1)
     error("Unknown Optimizer: $(cfg.name)")
 end
 
-@option struct ShootingConfig
+@option mutable struct ShootingConfig
     multiple_shooting::Bool = false
     n_shoots::Int = 3
     start_opt::OptimisersOptimizerConfig = OptimisersOptimizerConfig()
@@ -90,7 +90,7 @@ function construct_shooting(cfg::ShootingConfig, nbatches::Int=1)
     end
 end
 
-@option struct BaseMLPConfig
+@option mutable struct BaseMLPConfig
     hidden_dims::Int = 64
     activation::String = "tanh"
     hidden_layers::Int = 2
@@ -106,13 +106,12 @@ function construct_base_model(cfg::BaseMLPConfig, in_dims::Int, out_dims::Int)
         [Dense(cfg.hidden_dims, cfg.hidden_dims, act) for _ in 1:(cfg.hidden_layers - 1)]...,
         Dense(cfg.hidden_dims, out_dims))
 
-    # return cfg.use_simple_chains ? ToSimpleChainsAdaptor((static(in_dims),), true)(model) :
-    #        model
-    return model
+    return cfg.use_simple_chains ? ToSimpleChainsAdaptor((static(in_dims),), true)(model) :
+           model
 end
 
 # Configuration for Training
-@option struct TrainingConfig
+@option mutable struct TrainingConfig
     # Neural Network
     base_mlp::BaseMLPConfig = BaseMLPConfig()  # Not the entire config. That is expt specific
 
@@ -174,6 +173,11 @@ function concretetize_experiment_config(cfg::ExperimentConfig)
     mkpath(expt_dir)
     @info @sprintf "[%s] Experiment Directory: %s\n" string(now()) expt_dir
     cfg.directory = expt_dir
+
+    if cfg.model == "hnode" && cfg.training.base_mlp.use_simple_chains
+        @warn @sprintf "[%s] Can't use SimpleChains for HNODEs\n" string(now())
+        cfg.training.base_mlp.use_simple_chains = false
+    end
 
     # Pin the threads to avoid interference
     if cfg.experiment_number > 0

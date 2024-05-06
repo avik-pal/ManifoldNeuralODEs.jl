@@ -8,9 +8,9 @@ training:
     hidden_dims: 128
     activation: "relu"
     hidden_layers: 2
-    use_simple_chains: false
+    use_simple_chains: true
 
-  minibatch: 10
+  minibatch: 40
   eltype: "Float64"
 
   multiple_shooting_config:
@@ -20,30 +20,30 @@ training:
       lr_end: 1.0e-3
       adamw_lambda: 1.0e-6
       scheduler: "CosAnneal"
+      maxiters: 1000 # 1500
+
+    end_opt:
+      name: "LBFGS"
+      line_search: "BackTracking"
+      maxiters: 10
+
+    multiple_shooting: true # Important!!
+    n_shoots: 20
+
+  single_shooting_config:
+    start_opt:
+      name: "AdamW"
+      lr_start: 1.0e-4
+      lr_end: 1.0e-5
+      adamw_lambda: 1.0e-6
+      scheduler: "Exp"
       maxiters: 500
 
     end_opt:
       name: "LBFGS"
       line_search: "BackTracking"
-      maxiters: 0
+      maxiters: 10
 
-  single_shooting_config:
-    start_opt:
-      name: "AdamW"
-      lr_start: 1.0e-3
-      lr_end: 1.0e-5
-      adamw_lambda: 1.0e-6
-      scheduler: "CosAnneal"
-      maxiters: 250
-
-    end_opt:
-      name: "LBFGS"
-      line_search: "BackTracking"
-      maxiters: 50
-
-    multiple_shooting: true # Important!!
-    n_shoots: 20
-
-  plot_every: 50
+  plot_every: 200
 
 directory: "logs/two_body_problem/xxxx"

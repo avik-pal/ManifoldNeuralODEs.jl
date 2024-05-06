@@ -1,16 +1,24 @@
-function init_callback(print_freq, timer, iter, plotting_callback, scheduler,
-        threshold, plot_every, tprev, name, mode, df)
+function init_callback(
+        print_freq, timer, iter, plotting_callback, scheduler, threshold, plot_every,
+        tprev, name, mode, df, u0_test, test_targets, model_test, st_test)
     prev_timer = Ref(0.0)
     return (state, loss, loss_main, loss_ms, override_timer=nothing) -> begin
         t1 = time()
         if state.iter < 0 || state.iter % print_freq == 1 || override_timer !== nothing
+            if u0_test !== nothing
+                model_test__ = StatefulLuxLayer(model_test, state.u, st_test)
+                val_loss = loss_neuralode(model_test__, u0_test, test_targets, state.u)[1]
+            else
+                val_loss = Inf
+            end
+
             time_elapsed = ifelse(
                 override_timer === nothing, time() - timer[] + tprev[], override_timer)
             time_per_iteration = (time_elapsed - prev_timer[]) / min(iter[] + 1, print_freq)
-            @info @sprintf "[%s] %25s\t%18s\tTotal Iter: %05d\tCur. Iter: %05d\tLoss: %12g\tLoss MS: %12g\tTime Elapsed: %12fs  \tTime Per Iteration: %12.10fs\n" string(now()) name mode iter[] state.iter loss_main loss_ms time_elapsed time_per_iteration
+            @info @sprintf "[%s] %10s\t%18s\tTotal Iter: %05d\tCur. Iter: %05d\tLoss: %12g\tLoss MS: %12g\tVal Loss: %12g\tTime Elapsed: %12fs  \tTime Per Iteration: %12.10fs\n" string(now()) name mode iter[] state.iter loss_main loss_ms val_loss time_elapsed time_per_iteration
             push!(df,
-                [mode, iter[], state.iter, loss_main,
-                    loss_ms, time_elapsed, time_per_iteration])
+                [mode, iter[], state.iter, loss_main, loss_ms,
+                    val_loss, time_elapsed, time_per_iteration])
 
             override_timer === nothing && (prev_timer[] = time_elapsed)
             plotting_callback(state, loss, loss_main, loss_ms;
@@ -28,16 +36,15 @@ function init_callback(print_freq, timer, iter, plotting_callback, scheduler,
     end
 end
 
-# TODO: Validation
-function train_model(
-        model, u0, target, tsteps, cfg::ExperimentConfig; plotting_callback=nothing,
-        test_tsteps=nothing, reinit_params::RP=(rng, x) -> x,
-        ps_resume=nothing, model_test=nothing, constraints=nothing) where {RP}
+function train_model(model, u0, target, tsteps, cfg::ExperimentConfig;
+        plotting_callback=nothing, test_tsteps=nothing,
+        reinit_params::RP=(rng, x) -> x, ps_resume=nothing, model_test=nothing,
+        constraints=nothing, u0_test=nothing, test_targets=nothing) where {RP}
     rng = StableRNG(cfg.seed)
     training_kwargs = construct_training_kwargs(cfg.training, u0)
-    return train_model(
-        model, rng, u0, target, tsteps; plotting_callback, test_tsteps, reinit_params,
-        ps_resume, expt_dir=cfg.directory, model_test, constraints, training_kwargs...)
+    return train_model(model, rng, u0, target, tsteps; plotting_callback, test_tsteps,
+        reinit_params, ps_resume, expt_dir=cfg.directory, model_test,
+        constraints, u0_test, test_targets, training_kwargs...)
 end
 
 function train_model(model, rng::AbstractRNG, u0, target, tsteps;
@@ -52,7 +59,8 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
         st_fixed_type=Val(true), constraints=nothing, # Used only for plotting
         model_test=nothing,
         test_tsteps=nothing, minibatch_size::Int=size(u0, 2),
-        eltype_fn::EF=Lux.f64, reinit_params::RP=(rng, x) -> x) where {EF, RP}
+        eltype_fn::EF=Lux.f64, reinit_params::RP=(rng, x) -> x,
+        u0_test=nothing, test_targets=nothing) where {EF, RP}
     if length(name) > 0
         @info @sprintf "[%s] Training %s.\n" string(now()) name
     end
@@ -68,8 +76,9 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
     end
     ps = reinit_params(rng, ps)
 
-    df = DataFrame(; mode=String[], total_iters=Int[], current_iter=Int[], loss=Float64[],
-        loss_ms=Float64[], time_elapsed=Float64[], time_per_iteration=Float64[])
+    df = DataFrame(; mode=String[], total_iters=Int[], current_iter=Int[],
+        loss=Float64[], loss_ms=Float64[], val_loss=Float64[],
+        time_elapsed=Float64[], time_per_iteration=Float64[])
 
     @info @sprintf "[%s] Training Setup:\n" string(now())
     @info @sprintf "[%s] \t %20s => %s\n" string(now()) "# Parameters" length(ps)
@@ -101,7 +110,8 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
         if model_test !== nothing && test_tsteps !== nothing
             plotting_callback = (state, loss, loss_main, loss_ms; doplot, iter) -> begin
                 if doplot
-                    sol = first(model_test(u0, state.u, st_test))
+                    u0_ = u0_test === nothing ? u0 : u0_test
+                    sol = first(model_test(u0_, state.u, st_test))
                     name_ = name * " (Iteration: $(iter[]))"
                     fig = plot_trajectory(
                         test_tsteps, sol, name_; N=3, training_data=(target, tsteps),
@@ -132,7 +142,8 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
     tprev = Ref(0.0)
     cb_ms = init_callback(
         print_freq, timer, iter, plotting_callback, optimisers_scheduler[1],
-        multiple_shooting_threshold, plot_every, tprev, name, "Multiple Shooting", df)
+        multiple_shooting_threshold, plot_every, tprev, name,
+        "Multiple Shooting", df, u0_test, test_targets, model_test, st_test)
 
     @info @sprintf "[%s] Multiple Shooting Training Started.\n" string(now())
     println()
@@ -183,7 +194,8 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
 
     cb_ss = init_callback(
         print_freq, timer, iter, plotting_callback, optimisers_scheduler[2],
-        single_shooting_threshold, plot_every, tprev, name, "Single Shooting", df)
+        single_shooting_threshold, plot_every, tprev, name,
+        "Single Shooting", df, u0_test, test_targets, model_test, st_test)
 
     @info @sprintf "[%s] Single Shooting Training Started.\n" string(now())
     println()

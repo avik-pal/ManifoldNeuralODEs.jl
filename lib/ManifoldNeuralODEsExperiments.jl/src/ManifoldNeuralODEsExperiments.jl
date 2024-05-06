@@ -58,6 +58,7 @@ end
     tspan
     Δt
     tspan_target
+    u0_test
 end
 
 @inline function ProblemSetup(::Type{DS}, seed::Int, ::Type{T},

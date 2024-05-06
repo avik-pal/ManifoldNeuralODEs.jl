@@ -9,7 +9,7 @@ using ManifoldNeuralODEsExperiments: ManifoldNeuralODEsExperiments, ExperimentCo
                                      plot_trajectory
 using OrdinaryDiffEq: remake, ODEProblem, Tsit5, Vern7, Vern9, VCAB3
 using Printf: @sprintf
-using SciMLSensitivity: ReverseDiffVJP, InterpolatingAdjoint, BacksolveAdjoint
+using SciMLSensitivity: ReverseDiffVJP, ZygoteVJP, InterpolatingAdjoint, BacksolveAdjoint
 using SimpleConfig: define_configuration
 
 # Setup the Problem Configuration
@@ -44,12 +44,21 @@ function generate_problem_setup(cfg::ExperimentConfig)
     plot_path = joinpath(cfg.directory, "ground_truth.pdf")
     save(plot_path, fig)
 
-    return (problem_setup, cb_ground_truth, tsteps, target_points,
-        target_tspan, test_tsteps, constraints, constraints_jacobian)
+    cb_ground_truth2 = SimpleManifoldProjection(
+        (u, t) -> constraints(u, t) .- constraints(problem_setup.u0_test, 0.0);
+        save=false, abstol=1e-12, reltol=1e-12)
+    sol_test_trajectory = solve(
+        remake(prob_ground_truth; u0=problem_setup.u0_test, tspan=target_tspan),
+        Vern9(); tstops=test_tsteps, saveat=test_tsteps,
+        callback=cb_ground_truth2, abstol=1e-12, reltol=1e-12)
+    test_targets = sol_test_trajectory(test_tsteps).u
+
+    return (problem_setup, cb_ground_truth, tsteps, target_points, target_tspan,
+        test_tsteps, constraints, constraints_jacobian, test_targets)
 end
 
-function build_model(
-        cfg::ExperimentConfig, tsteps, target_tspan, constraints, constraints_jacobian)
+function build_model(cfg::ExperimentConfig, tsteps, target_tspan,
+        constraints, constraints_jacobian, test_tsteps)
     @assert cfg.model ∈ ("node", "hnode", "mnode", "snode")
     if cfg.model == "hnode"
         model = ManifoldNeuralODEsExperiments.construct_base_model(
@@ -58,9 +67,9 @@ function build_model(
         base_model = ManifoldNeuralODEsExperiments.construct_base_model(
             cfg.training.base_mlp, 4, 2)
         model = Lux.@compact(; base_model) do u
-            q1, q2, p1, p2, us... = eachrow(u)
+            q1, q2, p1, p2 = eachrow(u)
             p1_dot, p2_dot = eachrow(base_model(u))
-            return stack((p1, p2, p1_dot, p2_dot, us...); dims=1)
+            return stack((p1, p2, p1_dot, p2_dot); dims=1)
         end
     end
 
@@ -68,32 +77,34 @@ function build_model(
         error("Augment Dim not implemented yet")
     end
 
-    sensealg = BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true))
+    sensealg = cfg.model == "hnode" ? BacksolveAdjoint(; autojacvec=ZygoteVJP()) :
+               BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true))
     if cfg.model == "node"
         node = ManifoldNeuralODEs.NeuralODE(model, extrema(tsteps), Tsit5(); abstol=1e-5,
             reltol=1e-3, saveat=tsteps, sensealg)
         node_test = ManifoldNeuralODEs.NeuralODE(
-            model, target_tspan, Vern7(); abstol=1e-6, reltol=1e-6)
+            model, target_tspan, Vern7(); saveat=test_tsteps, abstol=1e-6, reltol=1e-6)
     elseif cfg.model == "hnode"
         node = ManifoldNeuralODEs.NeuralHamiltonianODE(
             model, extrema(tsteps), Tsit5(); abstol=1e-5,
             reltol=1e-3, saveat=tsteps, sensealg)
         node_test = ManifoldNeuralODEs.NeuralHamiltonianODE(
-            model, target_tspan, Vern7(); abstol=1e-6, reltol=1e-6)
+            model, target_tspan, Vern7(); saveat=test_tsteps, abstol=1e-6, reltol=1e-6)
     elseif cfg.model == "mnode"
         node = ManifoldNeuralODEs.ManifoldProjectedNeuralODE(
             model, constraints, extrema(tsteps), Tsit5(); abstol=1e-5,
             manifold_jacobian=constraints_jacobian, reltol=1e-3, saveat=tsteps,
-            sensealg, projection_kwargs=(; abstol=1e-3, reltol=1e-3))
+            sensealg, projection_kwargs=(; abstol=1e-5, reltol=1e-5))
         node_test = ManifoldNeuralODEs.ManifoldProjectedNeuralODE(
-            model, constraints, target_tspan, Vern7(); abstol=1e-6,
-            reltol=1e-6, projection_kwargs=(; abstol=1e-6, reltol=1e-6))
+            model, constraints, target_tspan, Vern7(); saveat=test_tsteps,
+            abstol=1e-6, reltol=1e-6, projection_kwargs=(; abstol=1e-6, reltol=1e-6))
     elseif cfg.model == "snode"
         node = ManifoldNeuralODEs.StabilizedNeuralODE(
-            model, constraints, 1.0, extrema(tsteps), Tsit5(); abstol=1e-5, reltol=1e-3,
+            model, constraints, 5.0, extrema(tsteps), Tsit5(); abstol=1e-5, reltol=1e-3,
             manifold_jacobian=constraints_jacobian, saveat=tsteps, sensealg)
         node_test = ManifoldNeuralODEs.StabilizedNeuralODE(
-            model, constraints, 1.0, target_tspan, Vern7(); abstol=1e-6, reltol=1e-6)
+            model, constraints, 5.0, target_tspan, Vern7();
+            saveat=test_tsteps, abstol=1e-6, reltol=1e-6)
     else
         error("Unknown model")
     end
@@ -107,13 +118,14 @@ function main()
     cfg = concretetize_experiment_config(define_configuration(
         ExperimentConfig, joinpath(@__DIR__, "configs", "two_body_problem.yml")))
 
-    (problem_setup, cb_ground_truth, tsteps, target_points, target_tspan, test_tsteps, constraints, constraints_jacobian) = generate_problem_setup(cfg)
+    (problem_setup, cb_ground_truth, tsteps, target_points, target_tspan, test_tsteps, constraints, constraints_jacobian, test_targets) = generate_problem_setup(cfg)
 
     node, node_test = build_model(
-        cfg, tsteps, target_tspan, constraints, constraints_jacobian)
+        cfg, tsteps, target_tspan, constraints, constraints_jacobian, test_tsteps)
 
-    ManifoldNeuralODEsExperiments.train_model(node, problem_setup.u0, target_points, tsteps,
-        cfg; test_tsteps, model_test=node_test, constraints)
+    ManifoldNeuralODEsExperiments.train_model(
+        node, problem_setup.u0, target_points, tsteps, cfg; test_targets,
+        problem_setup.u0_test, test_tsteps, model_test=node_test, constraints)
 
     return cfg
 end

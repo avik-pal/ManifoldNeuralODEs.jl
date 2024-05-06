@@ -39,5 +39,6 @@ function ProblemSetup(::Type{TwoBodyProblem}, rng::AbstractRNG, ::Type{T},
     p = nothing
     tspan = (0.0, period)
     tspan_target = (0.0, 150.0)
-    return ProblemSetup(tb, rng, u₀, p, tspan, Δt, tspan_target)
+    u₀_test = initial_conditions(rng, tb, 64)
+    return ProblemSetup(tb, rng, u₀, p, tspan, Δt, tspan_target, u₀_test)
 end

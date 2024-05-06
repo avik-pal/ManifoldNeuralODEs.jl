@@ -56,11 +56,3 @@ function (hnn::HamiltonianNN)(x, ps, st)
     dp, dq = _split_augmented_state(ℋ, size(ℋ, ndims(ℋ) - 1) ÷ 2)
     return cat(dq, -dp; dims=Val(ndims(x) - 1)), model.st
 end
-
-# Projected ODE Function
-# function ProjectedODEFunction(odef::ODEFunction, g::G, γ; manifold_jacobian::MJ=nothing,
-#         jacobian_ad=AutoForwardDiff(), augment_dim=nothing,
-#         projection_alg::Type{P}=RobustManifoldProjection{false}) where {G, MJ, P}
-#     iip = isinplace(odef)
-#     @assert !iip "Support for inplace StabilizedODEFunction is not yet implemented."
-# end

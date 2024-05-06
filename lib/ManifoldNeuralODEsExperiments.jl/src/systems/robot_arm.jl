@@ -50,7 +50,8 @@ function ProblemSetup(::Type{RobotArm}, rng::AbstractRNG, ::Type{T},
     tspan = (0.0, 5.0)
     Δt = 0.1
     tspan_target = (0.0, 150.0)
-    return ProblemSetup(ra, rng, u₀, p, tspan, Δt, tspan_target)
+    u₀_test = initial_conditions(rng, ra, 64)
+    return ProblemSetup(ra, rng, u₀, p, tspan, Δt, tspan_target, u₀_test)
 end
 
 function nn_input(ra::RobotArm, u::AbstractMatrix, t)
