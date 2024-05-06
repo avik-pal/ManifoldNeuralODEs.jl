@@ -61,6 +61,8 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
         test_tsteps=nothing, minibatch_size::Int=size(u0, 2),
         eltype_fn::EF=Lux.f64, reinit_params::RP=(rng, x) -> x,
         u0_test=nothing, test_targets=nothing) where {EF, RP}
+    !isdir(expt_dir) && mkpath(expt_dir)
+
     if length(name) > 0
         @info @sprintf "[%s] Training %s.\n" string(now()) name
     end

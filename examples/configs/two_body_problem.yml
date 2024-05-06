@@ -20,7 +20,7 @@ training:
       lr_end: 1.0e-3
       adamw_lambda: 1.0e-6
       scheduler: "CosAnneal"
-      maxiters: 1000 # 1500
+      maxiters: 1000
 
     end_opt:
       name: "LBFGS"

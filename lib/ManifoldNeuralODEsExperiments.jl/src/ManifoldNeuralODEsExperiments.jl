@@ -9,7 +9,7 @@ using Functors: Functors
 using IterTools: IterTools, ncycle
 using JLD2: JLD2
 using MLUtils: fill_like, zeros_like
-using Random: AbstractRNG
+using Random: AbstractRNG, Xoshiro
 using StableRNGs: StableRNG
 
 using Lux: Lux, StatefulLuxLayer, ToSimpleChainsAdaptor, Chain, Dense
