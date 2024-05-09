@@ -26,8 +26,9 @@ function generate_problem_setup(cfg::ExperimentConfig)
         save=false, abstol=1e-12, reltol=1e-12)
     prob_ground_truth = ODEProblem(
         problem_setup.system, problem_setup.u0, problem_setup.tspan, problem_setup.p)
-    sol_ground_truth = solve(prob_ground_truth, Vern9(); saveat=problem_setup.Δt,
-        tstops=problem_setup.Δt, abstol=1e-12, reltol=1e-12, callback=cb_ground_truth)
+    sol_ground_truth = solve(
+        prob_ground_truth, Vern9(); saveat=problem_setup.Δt, tstops=problem_setup.Δt,
+        abstol=1e-12, reltol=1e-12, callback=cb_ground_truth)
 
     tsteps = first(problem_setup.tspan):(problem_setup.Δt):last(problem_setup.tspan)
     target_points = sol_ground_truth(tsteps).u
@@ -85,25 +86,29 @@ function build_model(cfg::ExperimentConfig, tsteps, target_tspan, constraints,
 
     sensealg = InterpolatingAdjoint(; autojacvec=ReverseDiffVJP(false))
     if cfg.model == "node"
-        node = ManifoldNeuralODEs.NeuralODE(model, extrema(tsteps), Tsit5(); abstol=1e-6,
-            reltol=1e-3, saveat=tsteps, sensealg, verbose=false)
+        node = ManifoldNeuralODEs.NeuralODE(
+            model, extrema(tsteps), Tsit5(); abstol=1e-6, reltol=1e-3,
+            saveat=tsteps, sensealg, verbose=false, maxiters=25)
         node_test = ManifoldNeuralODEs.NeuralODE(
-            model, target_tspan, Vern7(); saveat=test_tsteps, abstol=1e-6, reltol=1e-6)
+            model, target_tspan, Vern7(); saveat=test_tsteps,
+            tstops=test_tsteps, abstol=1e-6, reltol=1e-6)
     elseif cfg.model == "mnode"
         node = ManifoldNeuralODEs.ManifoldProjectedNeuralODE(
             model, constraints, extrema(tsteps), Tsit5(); abstol=1e-6, reltol=1e-3,
             saveat=tsteps, manifold_jacobian=constraints_jacobian, verbose=false,
-            sensealg, projection_kwargs=(; abstol=1e-6, reltol=1e-6))
+            sensealg, projection_kwargs=(; abstol=1e-6, reltol=1e-6), maxiters=25)
         node_test = ManifoldNeuralODEs.ManifoldProjectedNeuralODE(
             model, constraints, target_tspan, Vern7(); saveat=test_tsteps,
-            abstol=1e-6, reltol=1e-6, projection_kwargs=(; abstol=1e-6, reltol=1e-6))
+            tstops=test_tsteps, abstol=1e-6, reltol=1e-6,
+            projection_kwargs=(; abstol=1e-6, reltol=1e-6))
     elseif cfg.model == "snode"
         node = ManifoldNeuralODEs.StabilizedNeuralODE(
-            model, constraints, 8.0, extrema(tsteps), Tsit5(); abstol=1e-6, reltol=1e-3,
-            manifold_jacobian=constraints_jacobian, saveat=tsteps, sensealg, verbose=false)
+            model, constraints, 3.0, extrema(tsteps), Tsit5(); abstol=1e-6,
+            reltol=1e-3, manifold_jacobian=constraints_jacobian,
+            saveat=tsteps, sensealg, verbose=false, maxiters=25)
         node_test = ManifoldNeuralODEs.StabilizedNeuralODE(
-            model, constraints, 8.0, target_tspan, Vern7();
-            saveat=test_tsteps, abstol=1e-6, reltol=1e-6)
+            model, constraints, 3.0, target_tspan, Vern7();
+            tstops=test_tsteps, saveat=test_tsteps, abstol=1e-6, reltol=1e-6)
     else
         error("Unknown model")
     end

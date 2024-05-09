@@ -16,6 +16,8 @@ import PrecompileTools: @recompile_invalidations
     using LinearAlgebra: LinearAlgebra, axpy!, cholesky!, ldiv!
     using Lux: Lux, CompactLuxLayer, StatefulLuxLayer, @compact
     using LuxCore: LuxCore, AbstractExplicitLayer, AbstractExplicitContainerLayer
+    using OhMyThreads: OhMyThreads, tmap, tmapreduce, @tasks
+    using Polyester: @batch
     using ReverseDiff: ReverseDiff
     using SciMLBase: SciMLBase, AbstractAdjointSensitivityAlgorithm, DiscreteCallback,
                      NonlinearFunction, NonlinearProblem, ODEFunction, ODEProblem,

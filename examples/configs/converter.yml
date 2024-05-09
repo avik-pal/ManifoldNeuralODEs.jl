@@ -7,10 +7,10 @@ training:
   base_mlp:
     hidden_dims: 64
     activation: "gelu"
-    hidden_layers: 2
+    hidden_layers: 3
     use_simple_chains: true
 
-  minibatch: 40
+  minibatch: 10
   eltype: "Float64"
 
   multiple_shooting_config:
@@ -23,9 +23,9 @@ training:
       maxiters: 1000
 
     end_opt:
-      name: "LBFGS"
-      line_search: "BackTracking"
-      maxiters: 0
+      name: "BFGS"
+      line_search: "HagerZhang"
+      maxiters: 20
 
     multiple_shooting: true # Important!!
     n_shoots: 20
@@ -34,17 +34,17 @@ training:
   single_shooting_config:
     start_opt:
       name: "AdamW"
-      lr_start: 1.0e-5
+      lr_start: 1.0e-4
       lr_end: 1.0e-5
       adamw_lambda: 1.0e-6
       scheduler: "Exp"
-      maxiters: 500
-
-    end_opt:
-      name: "LBFGS"
-      line_search: "BackTracking"
       maxiters: 0
 
-  plot_every: 50
+    end_opt:
+      name: "BFGS"
+      line_search: "HagerZhang"
+      maxiters: 0
+
+  plot_every: 200
 
 directory: "logs/dc_converter/xxxx"

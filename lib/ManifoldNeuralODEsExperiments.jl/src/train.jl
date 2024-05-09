@@ -112,7 +112,8 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
         if model_test !== nothing && test_tsteps !== nothing
             plotting_callback = (state, loss, loss_main, loss_ms; doplot, iter) -> begin
                 if doplot
-                    u0_ = u0_test === nothing ? u0 : u0_test
+                    # u0_ = u0_test === nothing ? u0 : u0_test
+                    u0_ = u0
                     sol = first(model_test(u0_, state.u, st_test))
                     name_ = name * " (Iteration: $(iter[]))"
                     fig = plot_trajectory(
