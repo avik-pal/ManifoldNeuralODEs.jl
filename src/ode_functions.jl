@@ -39,7 +39,9 @@ function StabilizedODEFunction(odef::ODEFunction, g::G, γ; manifold_jacobian::M
         else
             J = _wrap_batched_array(manifold_jacobian(u, t))
         end
-        return _unwrap_batched_array(J' * batched_pinv(J * J') * g(u, t))
+        return ArrayInterface.aos_to_soa(_unwrap_batched_array(J' *
+                                                               batched_pinv(J * J') *
+                                                               g(u, t)))
     end
     return StabilizedODEFunction{iip}(odef, Fg, γ, augment_dim)
 end

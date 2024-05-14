@@ -3,6 +3,7 @@ module ManifoldNeuralODEs
 import PrecompileTools: @recompile_invalidations
 
 @recompile_invalidations begin
+    using ArrayInterface: ArrayInterface
     import ADTypes: AutoFiniteDiff, AutoForwardDiff, AutoZygote
     import BatchedRoutines: BatchedRoutines, UniformBlockDiagonalOperator, batched_gradient,
                             batched_jacobian, batched_mul, batched_pinv, nbatches,
@@ -27,6 +28,7 @@ import PrecompileTools: @recompile_invalidations
     using SimpleNonlinearSolve: SimpleNonlinearSolve, AbstractSimpleNonlinearSolveAlgorithm
     using Statistics: mean
     using Setfield: @set, @set!
+    using Tracker: Tracker
     using Zygote: Zygote  # Keep this for testing. Remove it before release
 end
 
@@ -52,6 +54,21 @@ function CRC.rrule(::typeof(stack), xs::Tuple; dims=length(axes(last(xs))))
     ∇stack(Δ) = NoTangent(), proj(eachslice(Δ; dims=dims))
     return y, ∇stack
 end
+
+# TODO (upstream-patch): Tracker
+function Base.sum(f::F, xs::Tracker.TrackedArray; dims=:) where {F}
+    return sum(f.(xs); dims)
+end
+
+# FIXME: This is not the correct way to do this
+# function BatchedRoutines.batched_mul(
+#         A::Tracker.TrackedArray{T1, 3}, B::Tracker.TrackedArray{T2, 3}) where {T1, T2}
+#     return mapfoldl((x, y) -> cat(x, y; dims=Val(3)),
+#         zip(BatchedRoutines.batchview(A), BatchedRoutines.batchview(B))) do (Aᵢ, Bᵢ)
+#             @show typeof(copy(Aᵢ)), typeof(copy(Bᵢ))
+#         return copy(Aᵢ) * copy(Bᵢ)
+#     end
+# end
 
 # Time Propagation
 struct ArrayAndTime{A <: AbstractArray, T <: Real}

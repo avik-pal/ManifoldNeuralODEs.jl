@@ -26,7 +26,8 @@ function CRC.rrule(cfg::CRC.RuleConfig{>:CRC.HasReverseMode}, ::typeof(__fast_ma
     pb_fs = Vector{Any}(undef, length(ranges))
     __f = r -> f(r, model, ps, target, tsteps)
 
-    @tasks for i in 1:length(ranges)
+    # @tasks
+    for i in 1:length(ranges)
         res = CRC.rrule_via_ad(cfg, f, ranges[i], model, ps, target, tsteps)
         ys[i] = res[1]
         pb_fs[i] = res[2]

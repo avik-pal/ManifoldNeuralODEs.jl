@@ -111,9 +111,7 @@ function perform_affect!(integrator, alg::SingleFactorizeManifoldProjection, u, 
 
     uJ = vcat(vec(u), vec(J.data))
 
-    λ = CRC.@ignore_derivatives begin
-        fill!(alg.g(u, t), false)
-    end
+    λ = __construct_lambda(alg.g(u, t))
     # Don't pass in `jac`, it will mess up the adjoint calculation
     internal_prob = NonlinearProblem(NonlinearFunction{false}(f), λ, uJ)
     internal_alg = SingleFactorizeNewtonRaphson(alg.jacobian_ad, approx_jac)
@@ -122,9 +120,15 @@ function perform_affect!(integrator, alg::SingleFactorizeManifoldProjection, u, 
     # Path to allow testing
     integrator === nothing && return u .+ J' * sol.u
 
-    if !(sol isa SciMLBase.NonlinearSolution) # ReverseDiff so we know CPU
-        u_arr = Array(sol)
-        copyto!(integrator.u, u .+ J' * u_arr)
+    if !(sol isa SciMLBase.NonlinearSolution)
+        if sol isa Tracker.TrackedArray || eltype(sol) <: Tracker.TrackedReal
+            u_arr = sol
+            res = u .+ ArrayInterface.aos_to_soa(J' * u_arr)
+            SciMLBase.set_u!(integrator, res)
+        else # ReverseDiff so we know CPU
+            u_arr = Array(sol)
+            copyto!(integrator.u, u .+ J' * u_arr)
+        end
         return
     end
     if !SciMLBase.successful_retcode(sol.retcode)
@@ -133,6 +137,17 @@ function perform_affect!(integrator, alg::SingleFactorizeManifoldProjection, u, 
     end
     copyto!(integrator.u, u .+ J' * sol.u)
     return
+end
+
+@inline function __construct_lambda(λ::AbstractArray)
+    return CRC.@ignore_derivatives begin
+        ArrayInterface.aos_to_soa(fill!(λ, false))
+    end
+end
+@inline function __construct_lambda(λ::Tracker.TrackedArray)
+    λ = Tracker.data(λ)
+    fill!(λ, false)
+    return Tracker.param(λ)
 end
 
 # This allows us to enjoy all the benefits of adjoints defined upstream

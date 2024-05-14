@@ -53,7 +53,7 @@ function ManifoldProjectedNeuralODE(model, g::G, tspan, solver;
     cb_fn = callback === nothing ? cb_proj :
             @closure g -> SciMLBase.CallbackSet(callback, cb_proj(g))
     return @compact(; model, g, tspan, augment_dim, solver, callback_fn=cb_fn,
-        dispath=:ManifoldProjectedNeuralODE, kwargs...) do x, ps
+        dispatch=:ManifoldProjectedNeuralODE, kwargs...) do x, ps
         dudt = @closure (u, p, t) -> model(ArrayAndTime(u, t), p).array
 
         N = ndims(x)

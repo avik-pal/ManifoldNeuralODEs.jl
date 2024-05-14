@@ -106,7 +106,8 @@ function construct_base_model(cfg::BaseMLPConfig, in_dims::Int, out_dims::Int)
         [Dense(cfg.hidden_dims, cfg.hidden_dims, act) for _ in 1:(cfg.hidden_layers - 1)]...,
         Dense(cfg.hidden_dims, out_dims))
 
-    return cfg.use_simple_chains ? ToSimpleChainsAdaptor((static(in_dims),), true)(model) :
+    # TODO: For non-tracker that array option should be true
+    return cfg.use_simple_chains ? ToSimpleChainsAdaptor((static(in_dims),), false)(model) :
            model
 end
 

@@ -7,10 +7,8 @@ end
 
 function (::TwoBodyProblem)(u::AbstractMatrix, p, t)
     q1, q2, p1, p2 = eachrow(u)
-    return stack(
-        (p1, p2, -q1 ./ (q1 .^ 2 .+ q2 .^ 2) .^ (3 / 2),
-            -q2 ./ (q1 .^ 2 .+ q2 .^ 2) .^ (3 / 2));
-        dims=1)
+    return Lux.__stack1((p1, p2, -q1 ./ (q1 .^ 2 .+ q2 .^ 2) .^ (3 / 2),
+        -q2 ./ (q1 .^ 2 .+ q2 .^ 2) .^ (3 / 2)))
 end
 
 function hamiltonian(::TwoBodyProblem, u::AbstractMatrix{T}) where {T}
@@ -25,7 +23,7 @@ end
 
 function constraints_jacobian(::TwoBodyProblem, u::AbstractMatrix, t)
     q1, q2, p1, p2, us... = eachrow(u)
-    return reshape(stack((p2, -p1, -q2, q1, zero.(us)...); dims=1), 1, 4 + length(us), :)
+    return reshape(Lux.__stack1((p2, -p1, -q2, q1, zero.(us)...)), 1, 4 + length(us), :)
 end
 
 function ProblemSetup(::Type{TwoBodyProblem}, rng::AbstractRNG, ::Type{T},
