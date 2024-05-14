@@ -1,177 +1,140 @@
-using BatchedRoutines, ComponentArrays, FastClosures, Lux, ManifoldNeuralODEs,
-      OrdinaryDiffEq, SciMLSensitivity, StableRNGs, Statistics
-using Optimization, OptimizationOptimisers, OptimizationOptimJL
-using CairoMakie, Printf
-using LuxCUDA
-
-const gdev = gpu_device()
-
-const rng = StableRNG(0)
-
 # Two Body Problem
-function two_body_dynamics(u::AbstractMatrix, p, t)
-    q1, q2, p1, p2 = eachrow(u)
-    return stack(
-        (p1, p2, -q1 ./ (q1 .^ 2 .+ q2 .^ 2) .^ (3 / 2),
-            -q2 ./ (q1 .^ 2 .+ q2 .^ 2) .^ (3 / 2));
-        dims=1)
+using CairoMakie: save
+using CommonSolve: solve
+using Dates: now
+using Lux: Lux
+using ManifoldNeuralODEs: ManifoldNeuralODEs, SimpleManifoldProjection
+using ManifoldNeuralODEsExperiments: ManifoldNeuralODEsExperiments, ExperimentConfig,
+                                     concretetize_experiment_config, TwoBodyProblem,
+                                     plot_trajectory
+using OrdinaryDiffEq: remake, ODEProblem, Tsit5, Vern7, Vern9, VCAB3
+using Printf: @sprintf
+using SciMLSensitivity: ReverseDiffVJP, ZygoteVJP, InterpolatingAdjoint, BacksolveAdjoint,
+                        TrackerAdjoint
+using SimpleConfig: define_configuration
+
+# Setup the Problem Configuration
+function generate_problem_setup(cfg::ExperimentConfig)
+    @info @sprintf "[%s] Setting up the problem.\n" string(now())
+    problem_setup = ManifoldNeuralODEsExperiments.ProblemSetup(
+        TwoBodyProblem, cfg.seed, Float64, 40)
+
+    constraints = ManifoldNeuralODEsExperiments.constraints(problem_setup.system)
+    constraints_jacobian = ManifoldNeuralODEsExperiments.constraints_jacobian(problem_setup.system)
+
+    cb_ground_truth = SimpleManifoldProjection(
+        (u, t) -> constraints(u, t) .- constraints(problem_setup.u0, 0.0);
+        save=false, abstol=1e-12, reltol=1e-12)
+    prob_ground_truth = ODEProblem(
+        problem_setup.system, problem_setup.u0, problem_setup.tspan, problem_setup.p)
+    tsteps = first(problem_setup.tspan):(problem_setup.Δt):last(problem_setup.tspan)
+
+    sol_ground_truth = solve(prob_ground_truth, Vern9(); saveat=tsteps, tstops=tsteps,
+        abstol=1e-12, reltol=1e-12, callback=cb_ground_truth)
+
+    target_points = sol_ground_truth(tsteps).u
+    target_tspan = problem_setup.tspan_target
+    test_tsteps = first(target_tspan):(problem_setup.Δt):last(target_tspan)
+
+    sol_full_trajectory = solve(
+        remake(prob_ground_truth; tspan=target_tspan), Vern9(); tstops=test_tsteps,
+        saveat=test_tsteps, callback=cb_ground_truth, abstol=1e-12, reltol=1e-12)
+    fig = plot_trajectory(test_tsteps, sol_full_trajectory, "Ground Truth"; N=1,
+        training_data=(target_points, tsteps), constraints, train_end=last(tsteps))
+
+    plot_path = joinpath(cfg.directory, "ground_truth.pdf")
+    save(plot_path, fig)
+
+    cb_ground_truth2 = SimpleManifoldProjection(
+        (u, t) -> constraints(u, t) .- constraints(problem_setup.u0_test, 0.0);
+        save=false, abstol=1e-12, reltol=1e-12)
+    sol_test_trajectory = solve(
+        remake(prob_ground_truth; u0=problem_setup.u0_test, tspan=target_tspan),
+        Vern9(); tstops=test_tsteps, saveat=test_tsteps,
+        callback=cb_ground_truth2, abstol=1e-12, reltol=1e-12)
+    test_targets = sol_test_trajectory(test_tsteps).u
+
+    return (problem_setup, cb_ground_truth, tsteps, target_points, target_tspan,
+        test_tsteps, constraints, constraints_jacobian, test_targets)
 end
 
-function hamiltonian(u::AbstractMatrix{T}) where {T}
-    q1, q2, p1, p2 = eachrow(u)
-    return @. T(1 // 2) * (p1^2 + p2^2) - T(1) / sqrt(q1^2 + q2^2)
-end
-
-function initial_conditions(N::Int, ::Type{T}=Float32) where {T}
-    e = 1 // 2 .+ rand(rng, T, N) ./ 5  # eccentricity drawn from [0.5, 0.7]
-    return (stack((1 .- e, zeros(T, N), zeros(T, N), sqrt.((1 .+ e) ./ (1 .- e))); dims=1))
-end
-
-function constraints(u, p, t)
-    q1, q2, p1, p2 = eachrow(u)
-    return reshape(q1 .* p2 .- q2 .* p1, 1, :)
-end
-
-function constraints_jacobian(u, p, t)
-    q1, q2, p1, p2 = eachrow(u)
-    return reshape(stack((p2, -p1, -q2, q1); dims=1), 1, 4, :)
-end
-
-## TODO: Train on larger datasets
-u0_train_generator = initial_conditions(128, Float64)  # For High Accuracy
-u0_train = Float32.(u0_train_generator)
-H₀ = hamiltonian(u0_train_generator)
-period = maximum(@. 2π * (2 * abs(H₀))^(-3 / 2))  # We want one full period for each trajectory
-const tsteps = 0.0:0.05:(2period)
-
-# Generate Training Data
-cb_generator = SingleFactorizeManifoldProjection(
-    (u, p, t) -> constraints(u, p, t) .- constraints(u0_train_generator, p, t);
-    save=false, abstol=1e-12, reltol=1e-12)
-prob_generator = ODEProblem(two_body_dynamics, u0_train_generator, extrema(tsteps))
-sol_train_high_accuracy = solve(prob_generator, Vern9(); callback=cb_generator)
-
-target_points = map(Base.Fix1(broadcast, Float32), sol_train_high_accuracy(tsteps).u)
-
-# Plotting
-function plot_trajectories(pred_traj, title; N=1, tsteps=tsteps, true_trajectory=nothing)
-    fig = Figure(; size=(516 * (2 - (true_trajectory === nothing)), 516))
-    ax = Axis(fig[1, 1]; xlabel="x", ylabel="y")
-    pred_traj = Array(pred_traj(tsteps))
-    for i in 1:min(N, size(pred_traj, 2))
-        lines!(ax, pred_traj[1, i, :], pred_traj[2, i, :]; colormap=:seaborn_bright)
-    end
-
-    if true_trajectory !== nothing
-        ax.title = "Predicted Trajectory"
-        ax = Axis(fig[1, 2]; xlabel="x", ylabel="y")
-        true_trajectory = Array(true_trajectory(tsteps))
-        for i in 1:min(N, size(true_trajectory, 2))
-            lines!(ax, true_trajectory[1, i, :],
-                true_trajectory[2, i, :]; colormap=:seaborn_bright)
-        end
-        ax.title = "True Trajectory"
-    end
-
-    fig[0, :] = Label(fig, title; font=:bold, fontsize=20, tellwidth=false)
-    return fig
-end
-
-plot_trajectories(sol_train_high_accuracy, "Ground Truth"; N=16, tsteps=0.0:0.01:(2period))
-
-# Training Helpers
-function loss_neuralode_no_penalty(model, u0, target, ps, st)
-    preds, loss_ms = ManifoldNeuralODEs.multiple_shooting(
-        model, ps, st, target, tsteps; n_shoots=3, λ=100.0f0)
-    loss = 0.0f0
-    for i in eachindex(preds)
-        loss += mean(abs2, preds[i] .- target[i])
-    end
-    loss /= length(preds)
-    return loss + loss_ms, loss, loss_ms
-end
-
-model = Chain(Dense(4, 32, gelu), [Dense(32, 32, gelu) for _ in 1:4]..., Dense(32, 4))
-
-hnn_model = Chain(Dense(4, 32, gelu), [Dense(32, 32, gelu) for _ in 1:4]..., Dense(32, 1))
-
-function train_model(node, name::String, rng, u0, target; print_freq=10,
-        doplot=true, node_test=node, ps_resume=nothing)
-    ps, st = Lux.setup(rng, node)
-    if ps_resume === nothing
-        ps = ComponentArray(ps)
+function build_model(cfg::ExperimentConfig, tsteps, target_tspan,
+        constraints, constraints_jacobian, test_tsteps)
+    @assert cfg.model ∈ ("node", "hnode", "mnode", "snode")
+    if cfg.model == "hnode"
+        model = ManifoldNeuralODEsExperiments.construct_base_model(
+            cfg.training.base_mlp, 4, 1)
     else
-        ps = ComponentArray(ps_resume)
-    end
-
-    opt_node = @closure (ps, _) -> begin
-        return loss_neuralode_no_penalty(node, u0, target, ps, st)
-    end
-
-    opt_f = OptimizationFunction(opt_node, AutoZygote())
-    opt_prob = OptimizationProblem(opt_f, ps, nothing)
-
-    i = Ref(0)
-    timer = Ref(0.0)
-    node_cb = @closure (ps, loss, loss_main, loss_ms) -> begin
-        i[] += 1
-        t1 = time()
-        if i[] % print_freq == 0
-            @printf "%25s %10s Epoch: %05d %10s Loss: %12g %10s Loss MS: %12g %10s Time Elapsed: %6fs\n" name "" i[] "" loss_main "" loss_ms "" (time()-timer[])
-            if doplot
-                sol = first(node_test(u0, ps.u, st))
-                display(plot_trajectories(
-                    sol, "[$name] Predicted Trajectory"; N=3, tsteps=0.0:0.001:16.0))
-            end
+        base_model = ManifoldNeuralODEsExperiments.construct_base_model(
+            cfg.training.base_mlp, 4, 2)
+        model = Lux.@compact(; base_model) do u
+            q1, q2, p1, p2 = eachrow(u)
+            p1_dot, p2_dot = eachrow(base_model(u))
+            return Lux.__stack1((p1, p2, p1_dot, p2_dot))
         end
-        timer[] -= time() - t1
-        return false  # TODO: early stopping
     end
 
-    timer[] = time()
-    opt_result = solve(
-        opt_prob, OptimizationOptimisers.Adam(0.003f0); callback=node_cb, maxiters=5000)
+    if cfg.augment_dim != 0
+        error("Augment Dim not implemented yet")
+    end
 
-    opt_prob = OptimizationProblem(opt_f, opt_result.u, nothing)
-    opt_result2 = solve(opt_prob2, OptimizationOptimJL.LBFGS();
-        callback=node_cb, maxiters=100, allow_f_increases=true)
+    # sensealg = cfg.model == "hnode" ? BacksolveAdjoint(; autojacvec=ZygoteVJP()) :
+    #            BacksolveAdjoint(; autojacvec=ReverseDiffVJP(true))
+    sensealg = TrackerAdjoint()
 
-    return opt_result.u
+    if cfg.model == "node"
+        node = ManifoldNeuralODEs.NeuralODE(
+            model, extrema(tsteps), Tsit5(); abstol=1e-5, reltol=1e-3,
+            saveat=tsteps, sensealg, save_everystep=false)
+        node_test = ManifoldNeuralODEs.NeuralODE(
+            model, target_tspan, Vern7(); saveat=test_tsteps, abstol=1e-6, reltol=1e-6)
+    elseif cfg.model == "hnode"
+        node = ManifoldNeuralODEs.NeuralHamiltonianODE(
+            model, extrema(tsteps), Tsit5(); abstol=1e-5, reltol=1e-3,
+            saveat=tsteps, sensealg, save_everystep=false)
+        node_test = ManifoldNeuralODEs.NeuralHamiltonianODE(
+            model, target_tspan, Vern7(); saveat=test_tsteps, abstol=1e-6, reltol=1e-6)
+    elseif cfg.model == "mnode"
+        node = ManifoldNeuralODEs.ManifoldProjectedNeuralODE(
+            model, constraints, extrema(tsteps), Tsit5(); abstol=1e-5,
+            manifold_jacobian=constraints_jacobian, reltol=1e-3, saveat=tsteps, sensealg,
+            projection_kwargs=(; abstol=1e-5, reltol=1e-5), save_everystep=false)
+        node_test = ManifoldNeuralODEs.ManifoldProjectedNeuralODE(
+            model, constraints, target_tspan, Vern7(); saveat=test_tsteps,
+            abstol=1e-6, reltol=1e-6, projection_kwargs=(; abstol=1e-6, reltol=1e-6))
+    elseif cfg.model == "snode"
+        node = ManifoldNeuralODEs.StabilizedNeuralODE(
+            model, constraints, 5.0, extrema(tsteps), Tsit5(); abstol=1e-5,
+            reltol=1e-3, manifold_jacobian=constraints_jacobian,
+            saveat=tsteps, sensealg, save_everystep=false)
+        node_test = ManifoldNeuralODEs.StabilizedNeuralODE(
+            model, constraints, 5.0, target_tspan, Vern7();
+            saveat=test_tsteps, abstol=1e-6, reltol=1e-6)
+    else
+        error("Unknown model")
+    end
+
+    @info @sprintf "[%s] Model Setup Completed.\n" string(now())
+
+    return node, node_test
 end
 
-# Testing Different Models
-#    1. Vanilla Neural ODE
-#    2. Hamiltonian Neural ODE
-#    3. Stabilized Neural ODE
-#    4. Manifold Projected Neural ODE
-# TODO: Augmented versions for all of these
+function main()
+    cfg = concretetize_experiment_config(define_configuration(
+        ExperimentConfig, joinpath(@__DIR__, "configs", "two_body_problem.yml")))
 
-## 1. Vanilla Neural ODE
-node = NeuralODE(model, Float32.(prob_generator.tspan), Tsit5(); abstol=1e-3, reltol=1e-3,
-    saveat=tsteps, sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()))
-node_test = NeuralODE(model, (0.0f0, 16.0f0), Tsit5(); abstol=1e-6, reltol=1e-3)
-ps_node = train_model(
-    node, "Vanilla NeuralODE", rng, u0_train, target_points; node_test=node_test)
+    (problem_setup, cb_ground_truth, tsteps, target_points, target_tspan, test_tsteps, constraints, constraints_jacobian, test_targets) = generate_problem_setup(cfg)
 
-## 2. Hamiltonian Neural ODE
+    node, node_test = build_model(
+        cfg, tsteps, target_tspan, constraints, constraints_jacobian, test_tsteps)
 
-## 3. Stabilized
-snode = StabilizedNeuralODE(model, constraints, 1.0f0, Float32.(prob_generator.tspan),
-    Tsit5(); manifold_jacobian=constraints_jacobian,
-    sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()), abstol=1e-3, reltol=1e-3)
-snode_test = StabilizedNeuralODE(
-    model, constraints, 1.0f0, (0.0f0, 16.0f0), Tsit5(); abstol=1e-6, reltol=1e-3)
-ps_snode = train_model(
-    snode, "Stabilized NeuralODE", rng, u0_train, target_points; node_test=snode_test)
+    ManifoldNeuralODEsExperiments.train_model(
+        node, problem_setup.u0, target_points, tsteps, cfg; test_targets,
+        problem_setup.u0_test, test_tsteps, model_test=node_test, constraints)
 
-## 4. Manifold Projected Neural ODE
-mnode = ManifoldProjectedNeuralODE(
-    model, constraints, Float32.(prob_generator.tspan), Tsit5(); abstol=1e-3,
-    reltol=1e-3, saveat=tsteps, sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()),
-    manifold_jacobian=constraints_jacobian, verbose=true,
-    projection_kwargs=(; abstol=1e-5, reltol=1e-5))
-mnode_test = ManifoldProjectedNeuralODE(
-    model, constraints, (0.0f0, 16.0f0), Vern7(); abstol=1e-6,
-    reltol=1e-6, projection_kwargs=(; abstol=1e-5, reltol=1e-5))
-ps_mnode = train_model(mnode, "Manifold Projected NeuralODE", rng,
-    u0_train, target_points; node_test=mnode_test)
+    return cfg
+end
+
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end

@@ -11,16 +11,16 @@ end
 SciMLBase.isinplace(::StabilizedODEFunction{iip}) where {iip} = iip
 
 function (f::StabilizedODEFunction{false, Nothing})(u, p, t)
-    F, g = f.Fg(u, p, t)
-    return f.f(u, p, t) .- reshape(f.γ .* _unwrap_batched_array(F * g), size(u))
+    correction = f.Fg(u, p, t)
+    return f.f(u, p, t) .- reshape(f.γ .* correction, size(u))
 end
 
 function (f::StabilizedODEFunction{false})(u, p, t) # Augmented version
-    _, u_non_augment = _split_augmented_state(u, last(f.augment_dim); copy = Val(true))
-    F, g = f.Fg(u_non_augment, p, t)
+    _, u_non_augment = _split_augmented_state(u, last(f.augment_dim); copy=Val(true))
+    correction = f.Fg(u_non_augment, p, t)
     y = f.f(u, p, t)
-    y_main, y_aug = _split_augmented_state(y, last(f.augment_dim); copy = Val(true))
-    y_main′ = y_main .- reshape(f.γ .* _unwrap_batched_array(F * g), size(y_main))
+    y_main, y_aug = _split_augmented_state(y, last(f.augment_dim); copy=Val(true))
+    y_main′ = y_main .- reshape(f.γ .* correction, size(y_main))
     return cat(y_main′, y_aug; dims=Val(ndims(u) - 1))
 end
 
@@ -34,12 +34,14 @@ function StabilizedODEFunction(odef::ODEFunction, g::G, γ; manifold_jacobian::M
     @assert !iip "Support for inplace StabilizedODEFunction is not yet implemented."
     Fg = @closure (u, p, t) -> begin
         if manifold_jacobian === nothing  # use AD to compute this Jacobian
-            gᵤₚ = @closure (u, p) -> g(u, p, t)
-            J = batched_jacobian(jacobian_ad, gᵤₚ, u, p)
+            gᵤ = @closure u -> g(u, t)
+            J = batched_jacobian(jacobian_ad, gᵤ, u)
         else
-            J = _wrap_batched_array(manifold_jacobian(u, p, t))
+            J = _wrap_batched_array(manifold_jacobian(u, t))
         end
-        return J' * batched_pinv(J * J'), g(u, p, t)
+        return ArrayInterface.aos_to_soa(_unwrap_batched_array(J' *
+                                                               batched_pinv(J * J') *
+                                                               g(u, t)))
     end
     return StabilizedODEFunction{iip}(odef, Fg, γ, augment_dim)
 end

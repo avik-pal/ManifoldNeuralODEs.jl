@@ -18,8 +18,9 @@ Solve Neural ODEs on arbitrary manifolds in Julia. Implemented Techniques includ
 
 Overall Improvements that need to be ported to upstream:
 
-- [ ] ManifoldProjection: Has a Lagrange Multiplier version that is faster than doing NLLS
-      at every step.
-- [ ] ImplicitFunctionAdjoint: Rewrite the SteadyStateAdjoint to use the ImplicitFunction
-      approach. This way several adjoints can just fallback to the same code with different
-      options.
+- ManifoldProjection: Has a Lagrange Multiplier version that is faster than doing NLLS
+  at every step.
+- ImplicitFunctionAdjoint: Rewrite the SteadyStateAdjoint to use the ImplicitFunction
+  approach. This way several adjoints can just fallback to the same code with different
+  options. (This was removed from this repo in favor of a more elegant solution for the
+  differentiation.)

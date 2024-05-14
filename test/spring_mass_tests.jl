@@ -43,7 +43,7 @@ end
 
         i = Ref(1)
         callback = @closure (ps, loss, pred) -> begin
-            i[] % 1000 == 1 && println("Iteration: $(i[]) |  HamiltonianNN Loss: $(loss)")
+            i[] % 100 == 1 && println("Iteration: $(i[]) |  HamiltonianNN Loss: $(loss)")
             i[] += 1
             return false
         end
@@ -54,9 +54,9 @@ end
 
         time_start = time()
         res = solve(opt_prob, opt, dataloader; callback, maxtime=100)
-        total_time[] = time() - time_start
+        total_time = time() - time_start
 
-        @info "HamiltonianNN with $(gradient_ad) took $(total_time[]/i[]) seconds per \
+        @info "HamiltonianNN with $(gradient_ad) took $(total_time/i[]) seconds per \
                iteration."
     end
 end
