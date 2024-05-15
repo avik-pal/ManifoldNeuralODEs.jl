@@ -12,6 +12,7 @@ import PrecompileTools: @recompile_invalidations
     using FastClosures: @closure
     using ForwardDiff: ForwardDiff
     using LinearAlgebra: LinearAlgebra, axpy!, cholesky!, ldiv!
+    using LinearSolve: LinearSolve
     using Lux: Lux, CompactLuxLayer, StatefulLuxLayer, @compact, ⊠
     using LuxCore: LuxCore, AbstractExplicitLayer, AbstractExplicitContainerLayer
     using OhMyThreads: OhMyThreads, tmap, tmapreduce, @tasks

@@ -56,3 +56,7 @@ end
 
 @inline __backslash(x, y) = x \ y
 @inline __backslash((x, y)) = x \ y
+
+function batched_backslash(A::AbstractArray{T, 3}, b::AbstractArray{T, 2}) where {T}
+    return mapfoldl(_expandlast1 ∘ __backslash, hcat, zip(eachcol(A), b))
+end
