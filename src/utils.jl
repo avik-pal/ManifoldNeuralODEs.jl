@@ -24,3 +24,35 @@ CRC.@non_differentiable ones_like(::Any...)
     C && return Base.copy(X_main), Base.copy(X_aug)  # Make them contiguous
     return X_main, X_aug
 end
+
+Tracker.@grad_from_chainrules LinearAlgebra.pinv(::Tracker.TrackedMatrix)
+
+function batched_pinv(A::AbstractArray{T, 3}) where {T}
+    return mapfoldl(
+        _expandlast1 ∘ pinv, (x, y) -> cat(x, y; dims=Val(3)), eachslice(A; dims=3))
+end
+
+@inline _expand1(x::AbstractArray) = reshape(x, 1, size(x)...)
+@inline _expandlast1(x::AbstractArray) = reshape(x, size(x)..., 1)
+
+function batched_cholesky!!(A::AbstractArray{T, 3}) where {T}
+    return cholesky!.(eachslice(A; dims=3))
+end
+
+function batched_cholesky!!(A::Tracker.TrackedArray{T, 3}) where {T}
+    return LinearAlgebra.cholesky.(eachslice(A; dims=3))
+end
+
+function batched_ldiv!!(x::Vector, y::AbstractMatrix)
+    return mapfoldl(_expandlast1 ∘ __ldiv!, hcat, zip(x, eachcol(y)))
+end
+
+function batched_ldiv!!(x::Vector, y::Tracker.TrackedMatrix)
+    return mapfoldl(_expandlast1 ∘ __backslash, hcat, zip(x, eachcol(y)))
+end
+
+@inline __ldiv!(x, y) = ldiv!(x, y)
+@inline __ldiv!((x, y)) = ldiv!(x, y)
+
+@inline __backslash(x, y) = x \ y
+@inline __backslash((x, y)) = x \ y

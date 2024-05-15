@@ -5,9 +5,6 @@ import PrecompileTools: @recompile_invalidations
 @recompile_invalidations begin
     using ArrayInterface: ArrayInterface
     import ADTypes: AutoFiniteDiff, AutoForwardDiff, AutoZygote
-    import BatchedRoutines: BatchedRoutines, UniformBlockDiagonalOperator, batched_gradient,
-                            batched_jacobian, batched_mul, batched_pinv, nbatches,
-                            batched_transpose
     using ComponentArrays: ComponentArray, ComponentArrays
     using ConcreteStructs: @concrete
     using ChainRulesCore: ChainRulesCore, NoTangent
@@ -15,7 +12,7 @@ import PrecompileTools: @recompile_invalidations
     using FastClosures: @closure
     using ForwardDiff: ForwardDiff
     using LinearAlgebra: LinearAlgebra, axpy!, cholesky!, ldiv!
-    using Lux: Lux, CompactLuxLayer, StatefulLuxLayer, @compact
+    using Lux: Lux, CompactLuxLayer, StatefulLuxLayer, @compact, ⊠
     using LuxCore: LuxCore, AbstractExplicitLayer, AbstractExplicitContainerLayer
     using OhMyThreads: OhMyThreads, tmap, tmapreduce, @tasks
     using Polyester: @batch
@@ -32,13 +29,9 @@ import PrecompileTools: @recompile_invalidations
     using Zygote: Zygote  # Keep this for testing. Remove it before release
 end
 
+abstract type AbstractBatchedNonlinearAlgorithm <: SciMLBase.AbstractNonlinearAlgorithm end
+
 const CRC = ChainRulesCore
-
-@inline _unwrap_batched_array(x::AbstractArray) = x
-@inline _unwrap_batched_array(x::UniformBlockDiagonalOperator) = x.data
-
-@inline _wrap_batched_array(x::AbstractArray{T, 3}) where {T} = UniformBlockDiagonalOperator(x)
-@inline _wrap_batched_array(x::UniformBlockDiagonalOperator) = x
 
 # TODO (upstream-patch): ReverseDiff doesn't work with cat(...; dims=Val(...))
 # Fix https://github.com/JuliaDiff/ReverseDiff.jl/blob/c982cde5494fc166965a9d04691f390d9e3073fd/src/derivatives/arrays.jl#L105
@@ -60,16 +53,6 @@ function Base.sum(f::F, xs::Tracker.TrackedArray; dims=:) where {F}
     return sum(f.(xs); dims)
 end
 
-# FIXME: This is not the correct way to do this
-# function BatchedRoutines.batched_mul(
-#         A::Tracker.TrackedArray{T1, 3}, B::Tracker.TrackedArray{T2, 3}) where {T1, T2}
-#     return mapfoldl((x, y) -> cat(x, y; dims=Val(3)),
-#         zip(BatchedRoutines.batchview(A), BatchedRoutines.batchview(B))) do (Aᵢ, Bᵢ)
-#             @show typeof(copy(Aᵢ)), typeof(copy(Bᵢ))
-#         return copy(Aᵢ) * copy(Bᵢ)
-#     end
-# end
-
 # Time Propagation
 struct ArrayAndTime{A <: AbstractArray, T <: Real}
     array::A
@@ -86,6 +69,7 @@ include("ode_functions.jl")
 include("projection_algs.jl")
 include("utils.jl")
 include("multiple_shooting.jl")
+include("solvers.jl")
 
 export NeuralODE
 export StabilizedODEFunction, StabilizedNeuralODE

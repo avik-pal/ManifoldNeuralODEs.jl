@@ -8,7 +8,7 @@ function NeuralODE(
         u0 = augment_dim === nothing ? x :
              cat(x, zeros_like(x, augment_dim..., size(x, N)); dims=Val(N - 1))
 
-        return solve(ODEProblem(ODEFunction{false}(dudt), u0, tspan, ps.model), solver;
+        @return solve(ODEProblem(ODEFunction{false}(dudt), u0, tspan, ps.model), solver;
             sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()), kwargs...)
     end
 end
@@ -37,7 +37,7 @@ function StabilizedNeuralODE(model, g::G, γ, tspan, solver; augment_dim=nothing
             augment_dim, manifold_jacobian, jacobian_ad)
         prob = ODEProblem(ff, u0, tspan, ps.model)
 
-        return solve(prob, solver;
+        @return solve(prob, solver;
             sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()), kwargs...)
     end
 end
@@ -66,7 +66,7 @@ function ManifoldProjectedNeuralODE(model, g::G, tspan, solver;
         ff = ODEFunction{false}(dudt)
         prob = ODEProblem(ff, u0, tspan, ps.model)
 
-        return solve(prob, solver; callback=cb_fn(constraints),
+        @return solve(prob, solver; callback=cb_fn(constraints),
             sensealg=InterpolatingAdjoint(; autojacvec=ZygoteVJP()), kwargs...)
     end
 end

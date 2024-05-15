@@ -34,14 +34,16 @@ function StabilizedODEFunction(odef::ODEFunction, g::G, γ; manifold_jacobian::M
     @assert !iip "Support for inplace StabilizedODEFunction is not yet implemented."
     Fg = @closure (u, p, t) -> begin
         if manifold_jacobian === nothing  # use AD to compute this Jacobian
-            gᵤ = @closure u -> g(u, t)
-            J = batched_jacobian(jacobian_ad, gᵤ, u)
+            gᵤ_model = StatefulLuxLayer{true}(
+                Lux.WrappedFunction(Base.Fix2(g, t)), NamedTuple(), NamedTuple())
+            J = Lux.batched_jacobian(gᵤ_model, jacobian_ad, u)
         else
-            J = _wrap_batched_array(manifold_jacobian(u, t))
+            J = manifold_jacobian(u, t)
         end
-        return ArrayInterface.aos_to_soa(_unwrap_batched_array(J' *
-                                                               batched_pinv(J * J') *
-                                                               g(u, t)))
+        gut = g(u, t)
+        return ArrayInterface.aos_to_soa(permutedims(J, (2, 1, 3)) ⊠
+                                         (batched_pinv(J ⊠ permutedims(J, (2, 1, 3))) ⊠
+                                          reshape(gut, 1, size(gut)...)))
     end
     return StabilizedODEFunction{iip}(odef, Fg, γ, augment_dim)
 end
@@ -52,9 +54,16 @@ end
     gradient_ad = AutoZygote()
 end
 
-function (hnn::HamiltonianNN)(x, ps, st)
-    model = StatefulLuxLayer(hnn.model, nothing, st)
-    ℋ = batched_gradient(hnn.gradient_ad, sum ∘ model, x, ps)
+function (hnn::HamiltonianNN{M, <:AutoZygote})(x, ps, st) where {M}
+    model = StatefulLuxLayer{true}(hnn.model, ps, st)
+    ℋ = only(Zygote.gradient(sum ∘ model, x))
+    dp, dq = _split_augmented_state(ℋ, size(ℋ, ndims(ℋ) - 1) ÷ 2)
+    return cat(dq, -dp; dims=Val(ndims(x) - 1)), model.st
+end
+
+function (hnn::HamiltonianNN{M, <:AutoForwardDiff})(x, ps, st) where {M}
+    model = StatefulLuxLayer{true}(hnn.model, ps, st)
+    ℋ = ForwardDiff.gradient(sum ∘ model, x)
     dp, dq = _split_augmented_state(ℋ, size(ℋ, ndims(ℋ) - 1) ÷ 2)
     return cat(dq, -dp; dims=Val(ndims(x) - 1)), model.st
 end
