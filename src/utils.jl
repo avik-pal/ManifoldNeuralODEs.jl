@@ -28,8 +28,8 @@ end
 Tracker.@grad_from_chainrules LinearAlgebra.pinv(::Tracker.TrackedMatrix)
 
 function batched_pinv(A::AbstractArray{T, 3}) where {T}
-    return mapfoldl(
-        _expandlast1 ∘ pinv, (x, y) -> cat(x, y; dims=Val(3)), eachslice(A; dims=3))
+    return mapfoldl(_expandlast1 ∘ LinearAlgebra.pinv,
+        (x, y) -> cat(x, y; dims=Val(3)), eachslice(A; dims=3))
 end
 
 @inline _expand1(x::AbstractArray) = reshape(x, 1, size(x)...)
@@ -58,5 +58,5 @@ end
 @inline __backslash((x, y)) = x \ y
 
 function batched_backslash(A::AbstractArray{T, 3}, b::AbstractArray{T, 2}) where {T}
-    return mapfoldl(_expandlast1 ∘ __backslash, hcat, zip(eachcol(A), b))
+    return mapfoldl(_expandlast1 ∘ __backslash, hcat, zip(eachslice(A; dims=3), eachcol(b)))
 end

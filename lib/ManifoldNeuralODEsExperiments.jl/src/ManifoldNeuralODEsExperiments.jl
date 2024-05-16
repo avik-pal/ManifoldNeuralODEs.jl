@@ -1,7 +1,6 @@
 module ManifoldNeuralODEsExperiments
 
 using Adapt: Adapt
-using BatchedRoutines: BatchedRoutines, UniformBlockDiagonalOperator
 using ConcreteStructs: @concrete
 using Configurations: @option
 using FastClosures: @closure

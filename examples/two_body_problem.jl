@@ -70,7 +70,7 @@ function build_model(cfg::ExperimentConfig, tsteps, target_tspan,
         model = Lux.@compact(; base_model) do u
             q1, q2, p1, p2 = eachrow(u)
             p1_dot, p2_dot = eachrow(base_model(u))
-            return Lux.__stack1((p1, p2, p1_dot, p2_dot))
+            @return Lux.__stack1((p1, p2, p1_dot, p2_dot))
         end
     end
 

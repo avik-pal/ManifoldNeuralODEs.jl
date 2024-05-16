@@ -79,62 +79,64 @@ function SingleFactorizeManifoldProjection(g::G; jacobian_ad=AutoForwardDiff(),
     return DiscreteCallback(Returns(true), affect!; save_positions=(false, save))
 end
 
-# @concrete struct SingleFactorizeNewtonRaphson <:
-#                  BatchedRoutines.AbstractBatchedNonlinearAlgorithm
-#     jacobian_ad
-#     approx_jac
-# end
+@concrete struct SingleFactorizeNewtonRaphson <: AbstractBatchedNonlinearAlgorithm
+    jacobian_ad
+    approx_jac
+end
 
 function perform_affect!(integrator, alg::SingleFactorizeManifoldProjection, u, p, t)
-    # u_size, u_len = size(u), length(u)
+    u_size, u_len = size(u), length(u)
 
-    # J = if alg.manifold_jacobian === nothing
-    #     batched_jacobian(alg.jacobian_ad, @closure(u->alg.g(u, t)), u)
-    # else
-    #     _wrap_batched_array(alg.manifold_jacobian(u, t))
-    # end
-    # J_len = length(J.data)
+    if alg.manifold_jacobian === nothing  # use AD to compute this Jacobian
+        gᵤ_model = StatefulLuxLayer{true}(
+            Lux.WrappedFunction(Base.Fix2(alg.g, t)), NamedTuple(), NamedTuple())
+        J = Lux.batched_jacobian(gᵤ_model, alg.jacobian_ad, u)
+    else
+        J = alg.manifold_jacobian(u, t)
+    end
+    J_len = length(J)
 
-    # fetch_uJ = @closure uJ -> begin
-    #     u_ = reshape(@view(uJ[1:u_len]), u_size)
-    #     J_ = UniformBlockDiagonalOperator(reshape(
-    #         @view(uJ[(u_len + 1):(u_len + J_len)]), size(J.data)))
-    #     return u_, J_
-    # end
+    fetch_uJ = @closure uJ -> begin
+        u_ = reshape(@view(uJ[1:u_len]), u_size)
+        J_ = reshape(@view(uJ[(u_len + 1):(u_len + J_len)]), size(J))
+        return u_, J_
+    end
 
-    # f = @closure (λ, uJ) -> begin
-    #     u_, J_ = fetch_uJ(uJ)
-    #     X = alg.g(u_ .+ J_' * λ, t)
-    #     return X
-    # end
+    f = @closure (λ, uJ) -> begin
+        u_, J_ = fetch_uJ(uJ)
+        u__ = u_ .+ dropdims(permutedims(J_, (2, 1, 3)) ⊠ reshape(λ, 1, size(λ)...); dims=2)
+        return alg.g(u__, t)
+    end
 
-    # approx_jac = @closure (λ, uJ) -> last(fetch_uJ(uJ))
+    approx_jac = @closure (λ, uJ) -> last(fetch_uJ(uJ))
 
-    # uJ = vcat(vec(u), vec(J.data))
+    uJ = vcat(vec(u), vec(J))
+    λ = __construct_lambda(alg.g(u, t))
+    # Don't pass in `jac`, it will mess up the adjoint calculation
+    internal_prob = NonlinearProblem(NonlinearFunction{false}(f), λ, uJ)
+    internal_alg = SingleFactorizeNewtonRaphson(alg.jacobian_ad, approx_jac)
+    sol = solve(internal_prob, internal_alg; alg.kwargs...)
 
-    # λ = __construct_lambda(alg.g(u, t))
-    # # Don't pass in `jac`, it will mess up the adjoint calculation
-    # internal_prob = NonlinearProblem(NonlinearFunction{false}(f), λ, uJ)
-    # internal_alg = SingleFactorizeNewtonRaphson(alg.jacobian_ad, approx_jac)
-    # sol = solve(internal_prob, internal_alg; alg.kwargs...)
+    if !(sol isa SciMLBase.NonlinearSolution)
+        if sol isa Tracker.TrackedArray || eltype(sol) <: Tracker.TrackedReal
+            u′ = u .+
+                 dropdims(permutedims(J, (2, 1, 3)) ⊠ reshape(sol, 1, size(λ)...); dims=2)
+            SciMLBase.set_u!(integrator, u′)
+        else # ReverseDiff so we know CPU
+            u′ = u .+ dropdims(
+                permutedims(J, (2, 1, 3)) ⊠ reshape(Array(sol), 1, size(λ)...); dims=2)
+            copyto!(integrator.u, u′)
+        end
+        return
+    end
+    if !SciMLBase.successful_retcode(sol.retcode)
+        SciMLBase.terminate!(integrator, ReturnCode.ConvergenceFailure)
+        return
+    end
 
-    # if !(sol isa SciMLBase.NonlinearSolution)
-    #     if sol isa Tracker.TrackedArray || eltype(sol) <: Tracker.TrackedReal
-    #         u_arr = sol
-    #         res = u .+ ArrayInterface.aos_to_soa(J' * u_arr)
-    #         SciMLBase.set_u!(integrator, res)
-    #     else # ReverseDiff so we know CPU
-    #         u_arr = Array(sol)
-    #         copyto!(integrator.u, u .+ J' * u_arr)
-    #     end
-    #     return
-    # end
-    # if !SciMLBase.successful_retcode(sol.retcode)
-    #     SciMLBase.terminate!(integrator, ReturnCode.ConvergenceFailure)
-    #     return
-    # end
-    # copyto!(integrator.u, u .+ J' * sol.u)
-    # return
+    u′ = u .+ dropdims(permutedims(J, (2, 1, 3)) ⊠ reshape(λ, 1, size(λ)...); dims=2)
+    SciMLBase.set_u!(integrator, u′)
+    return
 end
 
 @inline function __construct_lambda(λ::AbstractArray)
@@ -148,40 +150,44 @@ end
     return Tracker.param(λ)
 end
 
-# # This allows us to enjoy all the benefits of adjoints defined upstream
-# function SciMLBase.__solve(prob::NonlinearProblem, alg::SingleFactorizeNewtonRaphson,
-#         args...; abstol=nothing, maxiters=1000, kwargs...)
-#     λ = copy(prob.u0)
-#     T = eltype(λ)
+# This allows us to enjoy all the benefits of adjoints defined upstream
+function SciMLBase.__solve(prob::NonlinearProblem, alg::SingleFactorizeNewtonRaphson,
+        args...; abstol=nothing, maxiters=1000, kwargs...)
+    λ = copy(prob.u0)
+    T = eltype(λ)
 
-#     # Initial λ is assumed to be zero
-#     J = alg.approx_jac(λ, prob.p)
-#     JJᵀ_fact = cholesky!(J * J')
+    # Initial λ is assumed to be zero
+    J = alg.approx_jac(λ, prob.p)
+    JJᵀ_fact = batched_cholesky!!(J ⊠ permutedims(J, (2, 1, 3)))
 
-#     abstol = abstol === nothing ? real(oneunit(T)) * (eps(real(one(T))))^(4 // 5) : abstol
+    abstol = abstol === nothing ? real(oneunit(T)) * (eps(real(one(T))))^(4 // 5) : abstol
 
-#     internal_solve_failed = true
-#     fλ = prob.f(λ, prob.p)
-#     for i in 1:maxiters
-#         if maximum(abs, fλ) < abstol
-#             internal_solve_failed = false
-#             break
-#         end
+    internal_solve_failed = true
+    fλ = prob.f(λ, prob.p)
+    for i in 1:maxiters
+        if maximum(abs, fλ) < abstol
+            internal_solve_failed = false
+            break
+        end
 
-#         ldiv!(JJᵀ_fact, fλ)
-#         axpy!(-1, fλ, λ)
+        fλ = batched_ldiv!!(JJᵀ_fact, fλ)
+        if ArrayInterface.can_setindex(λ)
+            λ .-= fλ
+        else
+            λ = λ .- fλ
+        end
 
-#         fλ = prob.f(λ, prob.p)
-#     end
+        fλ = prob.f(λ, prob.p)
+    end
 
-#     if internal_solve_failed
-#         return SciMLBase.build_solution(
-#             prob, alg, λ, fλ; retcode=ReturnCode.ConvergenceFailure)
-#     end
-#     return SciMLBase.build_solution(prob, alg, λ, fλ; retcode=ReturnCode.Success)
-# end
+    if internal_solve_failed
+        return SciMLBase.build_solution(
+            prob, alg, λ, fλ; retcode=ReturnCode.ConvergenceFailure)
+    end
+    return SciMLBase.build_solution(prob, alg, λ, fλ; retcode=ReturnCode.Success)
+end
 
-# # More Robust but expensive projection
+# More Robust but expensive projection
 # @concrete struct RobustManifoldProjection <: AbstractManifoldProjectionAlgorithm
 #     g
 #     manifold_jacobian

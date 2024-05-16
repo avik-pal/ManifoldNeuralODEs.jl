@@ -1,4 +1,4 @@
-const BatchedNonlinearSolution{T, N, uType, R, P, O, uType2, S, Tr} = NonlinearSolution{
+const BatchedNonlinearSolution{T, N, uType, R, P, O, uType2, S, Tr} = SciMLBase.NonlinearSolution{
     T, N, uType, R, P, <:AbstractBatchedNonlinearAlgorithm, O, uType2, S, Tr}
 
 function SciMLSensitivity.SteadyStateAdjointProblem(
@@ -73,7 +73,8 @@ function SciMLSensitivity.SteadyStateAdjointProblem(
         λ = SciMLBase.solve(
             linear_problem, linsolve; alias_A=true, sensealg.linsolve_kwargs...).u
     else
-        λ = batched_backslash(J', dgdu_val)
+        λ = batched_backslash(permutedims(J, (2, 1, 3)),
+            reshape(dgdu_val, :, size(dgdu_val, ndims(dgdu_val))))
     end
 
     _, pb_f = Zygote.pullback(@closure(p->vec(f(y, p, nothing))), p)

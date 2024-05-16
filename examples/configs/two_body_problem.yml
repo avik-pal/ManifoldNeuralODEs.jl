@@ -1,5 +1,5 @@
 name: "two_body_problem"
-model: "snode" # Options: "node", "hnode", "mnode", "snode"
+model: "mnode" # Options: "node", "hnode", "mnode", "snode"
 augment_dim: 0 # Augment the input dimension with this many dimensions
 seed: 0
 

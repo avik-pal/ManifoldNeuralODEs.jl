@@ -28,6 +28,7 @@ function StabilizedODEFunction(f::F, g::G, γ; kwargs...) where {F, G}
     return StabilizedODEFunction(ODEFunction(f), g, γ; kwargs...)
 end
 
+# TODO: Implement a version using linear solve
 function StabilizedODEFunction(odef::ODEFunction, g::G, γ; manifold_jacobian::MJ=nothing,
         jacobian_ad=AutoForwardDiff(), augment_dim=nothing) where {G, MJ}
     iip = isinplace(odef)

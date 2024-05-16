@@ -6,7 +6,7 @@ function init_callback(
         t1 = time()
         if state.iter < 0 || state.iter % print_freq == 1 || override_timer !== nothing
             if u0_test !== nothing
-                model_test__ = StatefulLuxLayer(model_test, state.u, st_test)
+                model_test__ = StatefulLuxLayer{true}(model_test, state.u, st_test)
                 val_loss = loss_neuralode(model_test__, u0_test, test_targets, state.u)[1]
             else
                 val_loss = Inf
@@ -68,7 +68,11 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
     end
 
     ps, st = Lux.setup(rng, model) |> eltype_fn
-    model_st = StatefulLuxLayer(model, nothing, st; st_fixed_type)
+    if st_fixed_type isa Val{true}
+        model_st = StatefulLuxLayer{true}(model, nothing, st)
+    else
+        model_st = StatefulLuxLayer{false}(model, nothing, st)
+    end
     st_test = Lux.initialstates(rng, model_test) |> eltype_fn
     if ps_resume === nothing
         ps = ComponentArray(ps)
@@ -253,9 +257,9 @@ function train_model(model, rng::AbstractRNG, u0, target, tsteps;
     @info @sprintf "[%s] Training Logs Saved to %s\n" string(now()) save_path
 
     if st_fixed_type === Val(true)
-        return StatefulLuxLayer(model, ps, model_st.st; st_fixed_type)
+        return StatefulLuxLayer{true}(model, ps, model_st.st)
     else
-        return StatefulLuxLayer(model, ps, model_st.st_any; st_fixed_type)
+        return StatefulLuxLayer{false}(model, ps, model_st.st_any)
     end
 end
 

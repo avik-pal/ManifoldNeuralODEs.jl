@@ -37,8 +37,7 @@ end
     cθ₁, cθ₂, cθ₃ = cos.(θ₁), cos.(θ₂), cos.(θ₃)
     sθ = -stack((sθ₁, sθ₂, sθ₃); dims=1)
     cθ = stack((cθ₁, cθ₂, cθ₃); dims=1)
-    G = UniformBlockDiagonalOperator(stack((sθ, cθ); dims=1))
-    return G
+    return stack((sθ, cθ); dims=1)
 end
 
 function ProblemSetup(::Type{RobotArm}, rng::AbstractRNG, ::Type{T},
