@@ -1,3 +1,3 @@
-using ReTestItems
+using ReTestItems, ManifoldNeuralODEs
 
-ReTestItems.runtests(@__DIR__)
+ReTestItems.runtests(ManifoldNeuralODEs)
