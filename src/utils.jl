@@ -75,6 +75,13 @@ LuxCore.initialstates(::AbstractRNG, ::ManifoldLayer) = (; t=0.0f0,)
 
 (m::ManifoldLayer)(x, _, st) = m.g(x, convert(eltype(x), st.t)), st
 
+function split_augmented_state(x::AbstractArray{T, N}, dim::Int) where {T, N}
+    D = size(x, N - 1) - dim
+    x₁ = x[ntuple(Returns(Colon()), N - 2)..., 1:D, :]
+    x₂ = x[ntuple(Returns(Colon()), N - 2)..., (D + 1):size(x, N - 1), :]
+    return x₁, x₂
+end
+
 # some batched functions
 module BatchedOps
 
@@ -131,9 +138,9 @@ Tracker.@grad function matmul(x, y)
     z = matmul(Tracker.data(x), Tracker.data(y))
     ∇matmul = @closure Δ -> begin
         ∂x = matmul(Tracker.data(Δ), NNlib.BatchedAdjoint(Tracker.data(y)))
-        size(x, 3) == 1 && (∂x = sum(∂x, dims=3))
+        size(x, 3) == 1 && (∂x = sum(∂x; dims=3))
         ∂y = matmul(NNlib.BatchedAdjoint(Tracker.data(x)), Tracker.data(Δ))
-        size(y, 3) == 1 && (∂y = sum(∂y, dims=3))
+        size(y, 3) == 1 && (∂y = sum(∂y; dims=3))
         return Tracker.nobacksies(:matmul, (∂x, ∂y))
     end
     return z, ∇matmul
@@ -150,10 +157,8 @@ jacobian(f, ad, x::TrackedArray) = Tracker.track(jacobian, f, ad, x)
 Tracker.@grad function jacobian(f, ad, x)
     J, ∇jacobian_zyg = Zygote.pullback(jacobian, f, ad, Tracker.data(x))
     ∇jacobian = @closure Δ -> begin
-        _, _, ∂x = ∇jacobian_zyg(Tracker.data(Δ))
-        return Tracker.nobacksies(:jacobian, (nothing, nothing, ∂x))
+        return Tracker.nobacksies(:jacobian, ∇jacobian_zyg(Tracker.data(Δ)))
     end
-
     return J, ∇jacobian
 end
 

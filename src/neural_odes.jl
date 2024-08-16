@@ -52,12 +52,17 @@ end
 SciMLBase.isinplace(::StabilizedODEFunction) = false
 
 function (f::StabilizedODEFunction)(u, p, t)
-    error("Not yet implemented.")
+    u_main = split_augmented_state(u, last(f.augment_dim))[1]
+    correction = f.Fg(u_main, t)
+    y = f.f(u, p, t)
+    y_main, y_aug = split_augmented_state(y, last(f.augment_dim))
+    y_main′ = y_main .- reshape(f.γ .* correction, size(y_main))
+    return cat(y_main′, y_aug; dims=ndims(y) - 1)  # Tracker rule for cat doesn't support Val
 end
 
 function (f::StabilizedODEFunction{Nothing})(u, p, t)
     correction = f.Fg(u, t)
-    return f.f(u, p, t) .- reshape(f.γ * correction, size(u))
+    return f.f(u, p, t) .- reshape(f.γ .* correction, size(u))
 end
 
 function StabilizedODEFunction(f, g, γ; kwargs...)
