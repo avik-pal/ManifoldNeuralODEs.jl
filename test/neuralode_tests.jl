@@ -82,6 +82,38 @@ end
     end
 end
 
-@testitem "Stabilized Neural ODE" setup=[NeuralODETestDynamics] begin end
+@testitem "Stabilized Neural ODE" setup=[NeuralODETestDynamics] begin
+    using ComponentArrays, ManifoldNeuralODEs, StableRNGs, ForwardDiff, Zygote, Statistics
+
+    model = Chain(Dense(2 => 32, tanh), Dense(32 => 2))
+
+    for (sensealg, manifold_jacobian) in TEST_SETUP
+        node = StabilizedNeuralODE(
+            model, constraints, 1.0f0, (0.0f0, 1.0f0); sensealg, manifold_jacobian)
+
+        ps, st = Lux.setup(StableRNG(0), node)
+        ps = ComponentArray(ps)
+
+        @test size(last(first(node(u0, ps, st)).u)) == size(u0)
+
+        ∂x, ∂ps = Zygote.gradient(u0, ps) do x, p
+            ŷ, _ = node(x, p, st)
+            return sum(abs2, ŷ[:, :, end])
+        end
+
+        ∂x_fd = ForwardDiff.gradient(u0) do x
+            ŷ, _ = node(x, ps, st)
+            return sum(abs2, ŷ[:, :, end])
+        end
+        ∂ps_fd = ForwardDiff.gradient(ps) do p
+            ŷ, _ = node(u0, p, st)
+            return sum(abs2, ŷ[:, :, end])
+        end
+
+        # These won't be super accruate
+        @test mean(abs, ∂x .- ∂x_fd) < 1e-1
+        @test mean(abs, ∂ps .- ∂ps_fd) < 1e-1
+    end
+end
 
 @testitem "Augmented Stabilized Neural ODE" setup=[NeuralODETestDynamics] begin end

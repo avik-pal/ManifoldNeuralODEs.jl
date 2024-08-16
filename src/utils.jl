@@ -78,9 +78,13 @@ LuxCore.initialstates(::AbstractRNG, ::ManifoldLayer) = (; t=0.0f0,)
 # some batched functions
 module BatchedOps
 
+using FastClosures: @closure
 using LinearAlgebra: LinearAlgebra
-using Lux: LuxOps
+using Lux: Lux, LuxOps
+using LuxLib: LuxLib
 using NNlib: NNlib
+using Tracker: Tracker, TrackedArray
+using Zygote: Zygote
 
 @inline cat1(x, y) = vcat(x, y)
 @inline cat2(x, y) = hcat(x, y)
@@ -112,5 +116,45 @@ vec(x::AbstractArray) = reshape(x, :)
 adjoint(x::AbstractArray{T, 3}) where {T} = NNlib.BatchedAdjoint(x)
 
 transpose(x::AbstractArray{T, 3}) where {T} = NNlib.BatchedTranspose(x)
+
+# TODO: Needs upstreaming to LuxLib
+matmul(x, y) = LuxLib.batched_matmul(x, y)
+
+function matmul(x::NNlib.BatchedAdjoint{<:Number, <:TrackedArray{T1, 3}},
+        y::TrackedArray{T2, 3}) where {T1, T2}
+    return Tracker.track(matmul, x, y)
+end
+function matmul(x::TrackedArray{T1, 3}, y::TrackedArray{T2, 3}) where {T1, T2}
+    return Tracker.track(matmul, x, y)
+end
+Tracker.@grad function matmul(x, y)
+    z = matmul(Tracker.data(x), Tracker.data(y))
+    ∇matmul = @closure Δ -> begin
+        ∂x = matmul(Tracker.data(Δ), NNlib.BatchedAdjoint(Tracker.data(y)))
+        size(x, 3) == 1 && (∂x = sum(∂x, dims=3))
+        ∂y = matmul(NNlib.BatchedAdjoint(Tracker.data(x)), Tracker.data(Δ))
+        size(y, 3) == 1 && (∂y = sum(∂y, dims=3))
+        return Tracker.nobacksies(:matmul, (∂x, ∂y))
+    end
+    return z, ∇matmul
+end
+
+Tracker.data(x::NNlib.BatchedAdjoint) = NNlib.BatchedAdjoint(Tracker.data(parent(x)))
+Tracker.data(x::NNlib.BatchedTranspose) = NNlib.BatchedTranspose(Tracker.data(parent(x)))
+
+# TODO: Needs upstreaming to Lux
+jacobian(f, ad, x) = Lux.batched_jacobian(f, ad, x)
+
+jacobian(f, ad, x::TrackedArray) = Tracker.track(jacobian, f, ad, x)
+
+Tracker.@grad function jacobian(f, ad, x)
+    J, ∇jacobian_zyg = Zygote.pullback(jacobian, f, ad, Tracker.data(x))
+    ∇jacobian = @closure Δ -> begin
+        _, _, ∂x = ∇jacobian_zyg(Tracker.data(Δ))
+        return Tracker.nobacksies(:jacobian, (nothing, nothing, ∂x))
+    end
+
+    return J, ∇jacobian
+end
 
 end
