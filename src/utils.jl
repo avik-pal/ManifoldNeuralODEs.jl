@@ -41,23 +41,76 @@ CRC.@non_differentiable fill_like(::Any...)
 CRC.@non_differentiable zeros_like(::Any...)
 CRC.@non_differentiable ones_like(::Any...)
 
-@concrete struct ArrayAndTime
+@concrete struct ArrayWithTime{T, N} <: AbstractArray{T, N}
     array <: AbstractArray
     time <: Real
 end
 
-Functors.@functor ArrayAndTime
+ArrayWithTime(x::AbstractArray{T, N}, time) where {T, N} = ArrayWithTime{T, N}(x, time)
 
-function LuxCore.apply(m::LuxCore.AbstractExplicitLayer, x::ArrayAndTime, ps, st)
+Functors.@functor ArrayWithTime
+
+function LuxCore.apply(m::LuxCore.AbstractExplicitLayer, x::ArrayWithTime, ps, st)
     y, stₙ = LuxCore.apply(m, x.array, ps, st)
-    return ArrayAndTime(y, x.time), stₙ
+    return ArrayWithTime(y, x.time), stₙ
 end
 
 function stateless_apply_with_zygote_grad(
-        m::LuxCore.AbstractExplicitLayer, x::ArrayAndTime{<:Tracker.TrackedArray}, ps)
+        m::LuxCore.AbstractExplicitLayer, x::ArrayWithTime{<:Tracker.TrackedArray}, ps)
     return Tracker.track(stateless_apply_with_zygote_grad, m, x, ps)
 end
 
 struct AnyWrapper
     val::Any
+end
+
+AnyWrapper() = AnyWrapper(nothing)
+
+# Wrap the manifold function into a lux layer :P
+@concrete struct ManifoldLayer <: LuxCore.AbstractExplicitLayer
+    g
+end
+
+LuxCore.initialstates(::AbstractRNG, ::ManifoldLayer) = (; t=0.0f0,)
+
+(m::ManifoldLayer)(x, _, st) = m.g(x, convert(eltype(x), st.t)), st
+
+# some batched functions
+module BatchedOps
+
+using LinearAlgebra: LinearAlgebra
+using Lux: LuxOps
+using NNlib: NNlib
+
+@inline cat1(x, y) = vcat(x, y)
+@inline cat2(x, y) = hcat(x, y)
+for i in 3:10
+    fname = Symbol("cat", i)
+    @eval @inline $(fname)(x, y) = cat(x, y; dims=$(Val(i)))
+end
+
+@generated function map(f::F, X::AbstractArray{T, N}) where {F, T, N}
+    cat_fn = Symbol("cat", N)
+    return quote
+        Xᵢ, Xᵣ = Iterators.peel(batchview(X))
+        proto′ = f(Xᵢ)
+        proto = reshape(proto′, size(proto′)..., 1)
+        return Base.mapfoldl(f, $(cat_fn), Xᵣ; init=proto)
+    end
+end
+
+batchview(x::AbstractArray{T, N}) where {T, N} = LuxOps.eachslice(x, Val(N))
+
+pinv(x::AbstractArray{T, 3}) where {T} = map(LinearAlgebra.pinv, x)
+
+inv(x::AbstractArray{T, 3}) where {T} = map(LinearAlgebra.inv, x)
+
+reshape(x::AbstractArray, dims...) = Base.reshape(x, dims..., size(x, ndims(x)))
+
+vec(x::AbstractArray) = reshape(x, :)
+
+adjoint(x::AbstractArray{T, 3}) where {T} = NNlib.BatchedAdjoint(x)
+
+transpose(x::AbstractArray{T, 3}) where {T} = NNlib.BatchedTranspose(x)
+
 end
