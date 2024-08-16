@@ -2,7 +2,7 @@ name: CI
 on:
   pull_request:
     branches:
-      - main
+      - master
     paths:
       - "src/**"
       - "ext/**"
@@ -11,7 +11,7 @@ on:
       - ".github/workflows/CI.yml"
   push:
     branches:
-      - main
+      - master
 
 concurrency:
   # Skip intermediate builds: always.
