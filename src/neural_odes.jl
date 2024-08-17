@@ -18,15 +18,8 @@ function NeuralODE(model, tspan, solver=Tsit5(); augment_dim=nothing, kwargs...)
 end
 
 function (node::NeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
-    stateless_model = LuxCore.statelength(node.model) == 0
-
     model = StatefulLuxLayer{true}(node.model, nothing, st.model)
-    if stateless_model
-        dudt = @closure (u, p, t) -> stateless_apply_with_zygote_grad(
-            node.model, ArrayWithTime(u, t), p).array
-    else
-        dudt = @closure (u, p, t) -> model(ArrayWithTime(u, t), p).array
-    end
+    dudt = @closure (u, p, t) -> model(ArrayWithTime(u, t), p).array
 
     u₀ = node.augment_dim === nothing ? x :
          cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
@@ -36,7 +29,7 @@ function (node::NeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
         node.solver; sensealg=TrackerAdjoint(), node.kwargs...)
 
     stats = sol isa AbstractArray ? AnyWrapper() : AnyWrapper(sol.stats)
-    stₙ = stateless_model ? (; st.model, stats) : (; model=model.states, stats)
+    stₙ = (; model=model.states, stats)
 
     return sol, stₙ
 end
@@ -112,15 +105,8 @@ function StabilizedNeuralODE(model, g::G, γ, tspan, solver=Tsit5(); augment_dim
 end
 
 function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
-    stateless_model = LuxCore.statelength(node.model) == 0
-
     model = StatefulLuxLayer{true}(node.model, nothing, st.model)
-    if stateless_model
-        dudt = @closure (u, p, t) -> stateless_apply_with_zygote_grad(
-            node.model, ArrayWithTime(u, t), p).array
-    else
-        dudt = @closure (u, p, t) -> model(ArrayWithTime(u, t), p).array
-    end
+    dudt = @closure (u, p, t) -> model(ArrayWithTime(u, t), p).array
 
     u₀ = node.augment_dim === nothing ? x :
          cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
@@ -132,7 +118,7 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N
         sensealg=TrackerAdjoint(), node.kwargs...)
 
     stats = sol isa AbstractArray ? AnyWrapper() : AnyWrapper(sol.stats)
-    stₙ = stateless_model ? (; st.model, stats) : (; model=model.states, stats)
+    stₙ = (; model=model.states, stats)
 
     return sol, stₙ
 end
