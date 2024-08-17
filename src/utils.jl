@@ -96,31 +96,6 @@ adjoint(x::AbstractArray{T, 3}) where {T} = NNlib.BatchedAdjoint(x)
 
 transpose(x::AbstractArray{T, 3}) where {T} = NNlib.BatchedTranspose(x)
 
-# TODO: Needs upstreaming to LuxLib
-matmul(x, y) = LuxLib.batched_matmul(x, y)
-
-function matmul(x::NNlib.BatchedAdjoint{<:Number, <:TrackedArray{T1, 3}},
-        y::TrackedArray{T2, 3}) where {T1, T2}
-    return Tracker.track(matmul, x, y)
-end
-function matmul(x::TrackedArray{T1, 3}, y::TrackedArray{T2, 3}) where {T1, T2}
-    return Tracker.track(matmul, x, y)
-end
-Tracker.@grad function matmul(x, y)
-    z = matmul(Tracker.data(x), Tracker.data(y))
-    ∇matmul = @closure Δ -> begin
-        ∂x = matmul(Tracker.data(Δ), NNlib.BatchedAdjoint(Tracker.data(y)))
-        size(x, 3) == 1 && (∂x = sum(∂x; dims=3))
-        ∂y = matmul(NNlib.BatchedAdjoint(Tracker.data(x)), Tracker.data(Δ))
-        size(y, 3) == 1 && (∂y = sum(∂y; dims=3))
-        return Tracker.nobacksies(:matmul, (∂x, ∂y))
-    end
-    return z, ∇matmul
-end
-
-Tracker.data(x::NNlib.BatchedAdjoint) = NNlib.BatchedAdjoint(Tracker.data(parent(x)))
-Tracker.data(x::NNlib.BatchedTranspose) = NNlib.BatchedTranspose(Tracker.data(parent(x)))
-
 struct GenericBatchedFactorization{T}
     fact::Vector{T}
 end

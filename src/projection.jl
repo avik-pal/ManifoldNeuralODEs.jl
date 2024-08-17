@@ -32,10 +32,10 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, p, t)
         proj.manifold_jacobian(u, t)
     end
 
-    JJᵀ_fact = BatchedOps.cholesky!(BatchedOps.matmul(J, BatchedOps.adjoint(J)))
+    JJᵀ_fact = BatchedOps.cholesky!(batched_matmul(J, BatchedOps.adjoint(J)))
 
     f = @closure (λ, p) -> proj.g(
-        u .+ BatchedOps.vec(BatchedOps.matmul(
+        u .+ BatchedOps.vec(batched_matmul(
             BatchedOps.adjoint(J), BatchedOps.reshape(λ, :, 1))),
         t)
 
@@ -56,7 +56,7 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, p, t)
 
     internal_solve_failed && SciMLBase.terminate!(integrator, ReturnCode.ConvergenceFailure)
 
-    u′ = u .+ BatchedOps.vec(BatchedOps.matmul(
+    u′ = u .+ BatchedOps.vec(batched_matmul(
         BatchedOps.adjoint(J), BatchedOps.reshape(λ, :, 1)))
     copyto!(integrator.u, u′)
     return

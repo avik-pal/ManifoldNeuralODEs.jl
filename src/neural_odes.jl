@@ -79,8 +79,8 @@ function StabilizedODEFunction(f::ODEFunction, g, γ; manifold_jacobian=nothing,
         gᵤₜ = BatchedOps.reshape(ArrayInterface.aos_to_soa(g(u, t)), :, 1)
         Jᵀ = BatchedOps.adjoint(J)
 
-        return ArrayInterface.aos_to_soa(BatchedOps.matmul(
-            Jᵀ, BatchedOps.matmul(J, BatchedOps.matmul(Jᵀ, gᵤₜ))))
+        return ArrayInterface.aos_to_soa(batched_matmul(
+            Jᵀ, batched_matmul(J, batched_matmul(Jᵀ, gᵤₜ))))
     end
 
     return StabilizedODEFunction(augment_dim, f, Fg, γ)
