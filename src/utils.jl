@@ -82,6 +82,8 @@ function split_augmented_state(x::AbstractArray{T, N}, dim::Int) where {T, N}
     return x₁, x₂
 end
 
+default_abstol(::Type{T}) where {T} = real(oneunit(T)) * (eps(real(one(T))))^(4 // 5)
+
 # some batched functions
 module BatchedOps
 
@@ -92,6 +94,7 @@ using LuxLib: LuxLib
 using NNlib: NNlib
 using Tracker: Tracker, TrackedArray
 using Zygote: Zygote
+using LinearAlgebra: LinearAlgebra
 
 @inline cat1(x, y) = vcat(x, y)
 @inline cat2(x, y) = hcat(x, y)
@@ -160,6 +163,27 @@ Tracker.@grad function jacobian(f, ad, x)
         return Tracker.nobacksies(:jacobian, ∇jacobian_zyg(Tracker.data(Δ)))
     end
     return J, ∇jacobian
+end
+
+struct GenericBatchedFactorization{T}
+    fact::Vector{T}
+end
+
+function cholesky!(x::AbstractArray{T, 3}) where {T}
+    return GenericBatchedFactorization(Base.map(LinearAlgebra.cholesky!, batchview(x)))
+end
+
+function LinearAlgebra.:\(x::GenericBatchedFactorization, y::AbstractMatrix)
+    return stack(x.fact, batchview(y)) do Fᵢ, yᵢ
+        return Fᵢ \ yᵢ
+    end
+end
+
+function LinearAlgebra.ldiv!(x::GenericBatchedFactorization, y::AbstractMatrix)
+    foreach(x.fact, batchview(y)) do Fᵢ, yᵢ
+        LinearAlgebra.ldiv!(Fᵢ, yᵢ)
+    end
+    return y
 end
 
 end

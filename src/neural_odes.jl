@@ -125,7 +125,8 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N
     u₀ = node.augment_dim === nothing ? x :
          cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
 
-    odef = StabilizedODEFunction(ODEFunction{false}(dudt), node.g, node.γ; node.jacobian_ad,
+    odef = StabilizedODEFunction(
+        ODEFunction{false}(dudt), node.g, node.γ; node.jacobian_ad,
         node.manifold_jacobian, node.augment_dim)
     sol = solve(ODEProblem(odef, u₀, node.tspan, ps), node.solver;
         sensealg=TrackerAdjoint(), node.kwargs...)
