@@ -35,15 +35,6 @@ end
     val::Any = nothing
 end
 
-# Wrap the manifold function into a lux layer :P
-@concrete struct ManifoldLayer <: LuxCore.AbstractExplicitLayer
-    g
-end
-
-LuxCore.initialstates(::AbstractRNG, ::ManifoldLayer) = (; t=0.0f0,)
-
-(m::ManifoldLayer)(x, _, st) = m.g(x, convert(eltype(x), st.t)), st
-
 function split_augmented_state(x::AbstractArray{T, N}, dim::Int) where {T, N}
     D = size(x, N - 1) - dim
     x₁ = x[ntuple(Returns(Colon()), N - 2)..., 1:D, :]
