@@ -39,7 +39,7 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, p, t)
             BatchedOps.adjoint(J), BatchedOps.reshape(λ, :, 1))),
         t)
 
-    abstol = default_abstol(T)
+    abstol = haskey(proj.kwargs, :abstol) ? proj.kwargs[:abstol] : default_abstol(T)
 
     internal_solve_failed = false
     for _ in 1:(haskey(proj.kwargs, :maxiters) ? proj.kwargs[:maxiters] : 100)

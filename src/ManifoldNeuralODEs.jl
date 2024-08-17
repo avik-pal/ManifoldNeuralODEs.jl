@@ -25,4 +25,6 @@ export BatchedOps
 
 export NeuralODE, StabilizedNeuralODE
 
+export SimpleManifoldProjection
+
 end
