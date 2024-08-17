@@ -121,19 +121,6 @@ end
 Tracker.data(x::NNlib.BatchedAdjoint) = NNlib.BatchedAdjoint(Tracker.data(parent(x)))
 Tracker.data(x::NNlib.BatchedTranspose) = NNlib.BatchedTranspose(Tracker.data(parent(x)))
 
-# TODO: Needs upstreaming to Lux
-jacobian(f, ad, x) = Lux.batched_jacobian(f, ad, x)
-
-jacobian(f, ad, x::TrackedArray) = Tracker.track(jacobian, f, ad, x)
-
-Tracker.@grad function jacobian(f, ad, x)
-    J, ∇jacobian_zyg = Zygote.pullback(jacobian, f, ad, Tracker.data(x))
-    ∇jacobian = @closure Δ -> begin
-        return Tracker.nobacksies(:jacobian, ∇jacobian_zyg(Tracker.data(Δ)))
-    end
-    return J, ∇jacobian
-end
-
 struct GenericBatchedFactorization{T}
     fact::Vector{T}
 end
