@@ -26,8 +26,7 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, p, t)
     T = eltype(λ)
 
     J = if proj.manifold_jacobian === nothing
-        gᵤ = StatefulLuxLayer{true}(ManifoldLayer(proj.g), nothing, (; t))
-        batched_jacobian(gᵤ, proj.jacobian_ad, u)
+        batched_jacobian(Base.Fix2(proj.g, t), proj.jacobian_ad, u)
     else
         proj.manifold_jacobian(u, t)
     end
