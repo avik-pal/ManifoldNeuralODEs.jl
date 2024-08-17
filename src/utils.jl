@@ -31,11 +31,9 @@ function LuxCore.apply(m::LuxCore.AbstractExplicitLayer, x::ArrayWithTime, ps, s
     return ArrayWithTime(y, x.time), stₙ
 end
 
-struct AnyWrapper
-    val::Any
+@kwdef struct AnyWrapper
+    val::Any = nothing
 end
-
-AnyWrapper() = AnyWrapper(nothing)
 
 # Wrap the manifold function into a lux layer :P
 @concrete struct ManifoldLayer <: LuxCore.AbstractExplicitLayer

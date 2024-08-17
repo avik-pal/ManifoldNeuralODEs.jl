@@ -29,7 +29,7 @@ function (node::NeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
         node.solver; sensealg=TrackerAdjoint(), node.kwargs...)
 
     stats = sol isa AbstractArray ? AnyWrapper() : AnyWrapper(sol.stats)
-    stₙ = (; model=model.states, stats)
+    stₙ = (; model=model.st, stats)
 
     return sol, stₙ
 end
@@ -118,7 +118,7 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N
         sensealg=TrackerAdjoint(), node.kwargs...)
 
     stats = sol isa AbstractArray ? AnyWrapper() : AnyWrapper(sol.stats)
-    stₙ = (; model=model.states, stats)
+    stₙ = (; model=model.st, stats)
 
     return sol, stₙ
 end
