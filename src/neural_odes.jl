@@ -71,7 +71,7 @@ function StabilizedODEFunction(f::ODEFunction, g, γ; manifold_jacobian=nothing,
         if manifold_jacobian === nothing
             # TODO: Lux will support AD through batched jacobian in the general case
             gᵤ = StatefulLuxLayer{true}(ManifoldLayer(g), nothing, (; t))
-            J = BatchedOps.jacobian(gᵤ, jacobian_ad, u)
+            J = batched_jacobian(gᵤ, jacobian_ad, u)
         else
             J = manifold_jacobian(u, t)
         end
