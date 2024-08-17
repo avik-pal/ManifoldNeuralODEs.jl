@@ -6,7 +6,9 @@ using ArrayInterface, ADTypes, ConcreteStructs, FastClosures, Functors, Random
 @reexport using Lux, LuxLib
 using ChainRulesCore, Tracker, Zygote
 @reexport using OrdinaryDiffEq, SciMLSensitivity
-using LinearAlgebra, DiffEqCallbacks
+using LinearSolve, LinearAlgebra, DiffEqCallbacks, SciMLBase
+
+using SimpleNonlinearSolve: AbstractSimpleNonlinearSolveAlgorithm
 
 const CRC = ChainRulesCore
 

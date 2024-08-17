@@ -20,10 +20,9 @@ function SimpleManifoldProjection(
     return DiscreteCallback(Returns(true), affect!; save_positions=(false, save))
 end
 
-function perform_affect!(integrator, proj::SimpleManifoldProjection, u, p, t)
+function perform_affect!(integrator, proj::SimpleManifoldProjection, u, _, t)
     λ = proj.g(u, t)
     fill!(λ, false)
-    T = eltype(λ)
 
     J = if proj.manifold_jacobian === nothing
         batched_jacobian(Base.Fix2(proj.g, t), proj.jacobian_ad, u)
@@ -31,27 +30,12 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, p, t)
         proj.manifold_jacobian(u, t)
     end
 
-    JJᵀ_fact = BatchedOps.cholesky!(batched_matmul(J, BatchedOps.adjoint(J)))
-
-    f = @closure (λ, p) -> proj.g(
-        u .+ BatchedOps.vec(batched_matmul(
-            BatchedOps.adjoint(J), BatchedOps.reshape(λ, :, 1))),
+    f = @closure λ -> proj.g(
+        u .+ BatchedOps.vec(
+            batched_matmul(BatchedOps.adjoint(J), BatchedOps.reshape(λ, :, 1))),
         t)
 
-    abstol = haskey(proj.kwargs, :abstol) ? proj.kwargs[:abstol] : default_abstol(T)
-
-    internal_solve_failed = false
-    for _ in 1:(haskey(proj.kwargs, :maxiters) ? proj.kwargs[:maxiters] : 100)
-        fλ = f(λ, p)
-
-        if maximum(abs, fλ) < abstol
-            internal_solve_failed = false
-            break
-        end
-
-        ldiv!(JJᵀ_fact, fλ)
-        axpy!(-1, fλ, λ)
-    end
+    λ, _, internal_solve_failed = solve_with_batched_newton_raphson(f, λ, J; proj.kwargs...)
 
     internal_solve_failed && SciMLBase.terminate!(integrator, ReturnCode.ConvergenceFailure)
 
