@@ -95,6 +95,10 @@ function cholesky!(x::AbstractArray{T, 3}) where {T}
     return GenericBatchedFactorization(Base.map(LinearAlgebra.cholesky!, batchview(x)))
 end
 
+function lu!(x::AbstractArray{T, 3}) where {T}
+    return GenericBatchedFactorization(Base.map(LinearAlgebra.lu!, batchview(x)))
+end
+
 function LinearAlgebra.:\(x::GenericBatchedFactorization, y::AbstractMatrix)
     return stack(x.fact, batchview(y)) do Fᵢ, yᵢ
         return Fᵢ \ yᵢ
