@@ -8,7 +8,7 @@ using ChainRulesCore, Tracker, Zygote
 @reexport using OrdinaryDiffEq, SciMLSensitivity
 using LinearSolve, LinearAlgebra, DiffEqCallbacks, SciMLBase
 
-using SimpleNonlinearSolve: AbstractSimpleNonlinearSolveAlgorithm
+using SimpleNonlinearSolve: AbstractSimpleNonlinearSolveAlgorithm, ImmutableNonlinearProblem
 
 const CRC = ChainRulesCore
 
