@@ -35,8 +35,25 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, _, t)
             batched_matmul(BatchedOps.adjoint(J), BatchedOps.reshape(λ, :, 1))),
         t)
 
-    λ, _, _, internal_solve_failed = solve_with_batched_newton_raphson(
-        f, λ, J; proj.kwargs...)
+    JJᵀ_fact = BatchedOps.cholesky!(batched_matmul(J, BatchedOps.adjoint(J)))
+
+    internal_solve_failed = true
+    fλ = f(λ)
+
+    abstol = :abstol ∈ keys(proj.kwargs) ? proj.kwargs[:abstol] : default_abstol(eltype(u))
+    maxiters = :maxiters ∈ keys(proj.kwargs) ? proj.kwargs[:maxiters] : 100
+
+    for _ in 1:maxiters
+        if maximum(abs, fλ) < abstol
+            internal_solve_failed = false
+            break
+        end
+
+        δλ = BatchedOps.ldiv!!(JJᵀ_fact, fλ)
+        axpy!(-1, δλ, λ)
+
+        fλ = f(λ)
+    end
 
     internal_solve_failed && SciMLBase.terminate!(integrator, ReturnCode.ConvergenceFailure)
 

@@ -91,10 +91,10 @@ struct GenericBatchedFactorization{T}
     fact::Vector{T}
 end
 
-Base.size(f::GenericBatchedFactorization) = (size(first(f.fact))..., length(f.fact))
+Base.size(f::GenericBatchedFactorization) = (Base.size(first(f.fact))..., length(f.fact))
 function Base.size(f::GenericBatchedFactorization, i)
     i == 3 && return length(f.fact)
-    return size(first(f.fact), i)
+    return Base.size(first(f.fact), i)
 end
 
 for op in (:cholesky!, :lu!, :qr!)

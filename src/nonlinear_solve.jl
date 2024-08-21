@@ -8,21 +8,14 @@ const BatchedNonlinearSolution{T, N, uType, R, P, O, uType2, S, Tr} = SciMLBase.
 end
 
 function SciMLBase.__solve(prob::ImmutableNonlinearProblem,
-        alg::SingleFactorizeBatchedNewtonRaphson, args...; kwargs...)
+        alg::SingleFactorizeBatchedNewtonRaphson, args...;
+        abstol=default_abstol(eltype(prob.u0)), maxiters=100, kwargs...)
     @assert !SciMLBase.isinplace(prob) "`SingleFactorizeBatchedNewtonRaphson` does not \
                                         support inplace problems."
     λ = copy(prob.u0)
     J = alg.approximate_jacobian(λ, prob.p)
-    λₛ, fλₛ, iters, internal_solve_failed = solve_with_batched_newton_raphson(
-        Base.Fix2(prob.f, prob.p), λ, J; kwargs...)
-    retcode = internal_solve_failed ? ReturnCode.ConvergenceFailure : ReturnCode.Success
-    return SciMLBase.build_solution(
-        prob, alg, λₛ, fλₛ; retcode, stats=SciMLBase.NLStats(iters, 1, 1, 1, iters))
-end
 
-function solve_with_batched_newton_raphson(
-        f::F, λ::AbstractArray{T}, J; abstol=default_abstol(T),
-        maxiters=100, kwargs...) where {F, T}
+    f = Base.Fix2(prob.f, prob.p)
     J_fact = BatchedOps.factorize(J)
 
     internal_solve_failed = true
@@ -42,7 +35,9 @@ function solve_with_batched_newton_raphson(
         fλ = f(λ)
     end
 
-    return λ, fλ, iters, internal_solve_failed
+    retcode = internal_solve_failed ? ReturnCode.ConvergenceFailure : ReturnCode.Success
+    return SciMLBase.build_solution(
+        prob, alg, λ, fλ; retcode, stats=SciMLBase.NLStats(iters, 1, 1, 1, iters))
 end
 
 @kwdef @concrete struct BatchedNewtonRaphson <: AbstractBatchedNonlinearAlgorithm
