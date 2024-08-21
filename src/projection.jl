@@ -35,7 +35,8 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, _, t)
             batched_matmul(BatchedOps.adjoint(J), BatchedOps.reshape(λ, :, 1))),
         t)
 
-    λ, _, internal_solve_failed = solve_with_batched_newton_raphson(f, λ, J; proj.kwargs...)
+    λ, _, _, internal_solve_failed = solve_with_batched_newton_raphson(
+        f, λ, J; proj.kwargs...)
 
     internal_solve_failed && SciMLBase.terminate!(integrator, ReturnCode.ConvergenceFailure)
 
