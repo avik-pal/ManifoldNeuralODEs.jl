@@ -9,33 +9,79 @@ end
 
 function SciMLBase.__solve(prob::ImmutableNonlinearProblem,
         alg::SingleFactorizeBatchedNewtonRaphson, args...; kwargs...)
+    @assert !SciMLBase.isinplace(prob) "`SingleFactorizeBatchedNewtonRaphson` does not \
+                                        support inplace problems."
     λ = copy(prob.u0)
     J = alg.approximate_jacobian(λ, prob.p)
-    λₛ, fλₛ, internal_solve_failed = solve_with_batched_newton_raphson(
+    λₛ, fλₛ, iters, internal_solve_failed = solve_with_batched_newton_raphson(
         Base.Fix2(prob.f, prob.p), λ, J; kwargs...)
     retcode = internal_solve_failed ? ReturnCode.ConvergenceFailure : ReturnCode.Success
-    return SciMLBase.build_solution(prob, alg, λₛ, fλₛ; retcode)
+    return SciMLBase.build_solution(
+        prob, alg, λₛ, fλₛ; retcode, stats=SciMLBase.NLStats(iters, 1, 1, 1, iters))
 end
 
 function solve_with_batched_newton_raphson(
         f::F, λ::AbstractArray{T}, J; abstol=default_abstol(T),
         maxiters=100, kwargs...) where {F, T}
-    JJᵀ_fact = BatchedOps.cholesky!(batched_matmul(J, BatchedOps.adjoint(J)))
+    J_fact = BatchedOps.factorize(J)
 
     internal_solve_failed = true
     fλ = f(λ)
+
+    iters = 0
     for _ in 1:maxiters
+        iters += 1
         if maximum(abs, fλ) < abstol
             internal_solve_failed = false
             break
         end
 
-        ldiv!(JJᵀ_fact, fλ)
-        axpy!(-1, fλ, λ)
+        δλ = BatchedOps.ldiv!!(J_fact, fλ)
+        axpy!(-1, δλ, λ)
+
         fλ = f(λ)
     end
 
-    return λ, fλ, internal_solve_failed
+    return λ, fλ, iters, internal_solve_failed
+end
+
+@kwdef @concrete struct BatchedNewtonRaphson <: AbstractBatchedNonlinearAlgorithm
+    jacobian_ad = AutoForwardDiff()
+end
+
+function SciMLBase.__solve(prob::ImmutableNonlinearProblem,
+        alg::BatchedNewtonRaphson, args...; abstol=default_abstol(eltype(prob.u0)),
+        maxiters=100, kwargs...)
+    @assert !SciMLBase.isinplace(prob) "`BatchedNewtonRaphson` does not support inplace \
+                                        problems."
+
+    λ = copy(prob.u0)
+    f = Base.Fix2(prob.f, prob.p)
+
+    internal_solve_failed = true
+    fλ = f(λ)
+
+    iters = 0
+    for _ in 1:maxiters
+        iters += 1
+        if maximum(abs, fλ) < abstol
+            internal_solve_failed = false
+            break
+        end
+
+        J = batched_jacobian(f, alg.jacobian_ad, λ)
+        J_fact = BatchedOps.factorize(J)
+
+        δλ = BatchedOps.ldiv!!(J_fact, fλ)
+        axpy!(-1, δλ, λ)
+
+        fλ = f(λ)
+    end
+
+    retcode = internal_solve_failed ? ReturnCode.ConvergenceFailure : ReturnCode.Success
+    return SciMLBase.build_solution(
+        prob, alg, λ, fλ; retcode,
+        stats=SciMLBase.NLStats(iters, iters - 1, iters - 1, iters - 1, iters))
 end
 
 # Define custom AD for batched solvers
@@ -95,7 +141,8 @@ function SciMLSensitivity.SteadyStateAdjointProblem(
     if !needs_jac # Construct an operator and use Jacobian-Free Linear Solve
         error("iterative nonlinear solver not implemented yet")
     else
-        λ = BatchedOps.lu!(BatchedOps.adjoint(J)) \ reshape(dgdu_val, size(u0))
+        λ = BatchedOps.ldiv!!(
+            BatchedOps.lu!(BatchedOps.adjoint(J)), reshape(dgdu_val, size(u0)))
     end
 
     _, pb_f = Zygote.pullback(@closure(p->vec(f(y, p, nothing))), p)

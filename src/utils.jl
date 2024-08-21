@@ -91,12 +91,20 @@ struct GenericBatchedFactorization{T}
     fact::Vector{T}
 end
 
-function cholesky!(x::AbstractArray{T, 3}) where {T}
-    return GenericBatchedFactorization(Base.map(LinearAlgebra.cholesky!, batchview(x)))
+Base.size(f::GenericBatchedFactorization) = (size(first(f.fact))..., length(f.fact))
+function Base.size(f::GenericBatchedFactorization, i)
+    i == 3 && return length(f.fact)
+    return size(first(f.fact), i)
 end
 
-function lu!(x::AbstractArray{T, 3}) where {T}
-    return GenericBatchedFactorization(Base.map(LinearAlgebra.lu!, batchview(x)))
+for op in (:cholesky!, :lu!, :qr!)
+    @eval function $(op)(x::AbstractArray{T, 3}) where {T}
+        return GenericBatchedFactorization(Base.map(LinearAlgebra.$(op), batchview(x)))
+    end
+end
+
+function factorize(x::AbstractArray{T, 3}) where {T}
+    return GenericBatchedFactorization(Base.map(LinearAlgebra.factorize, batchview(x)))
 end
 
 function LinearAlgebra.:\(x::GenericBatchedFactorization, y::AbstractMatrix)
@@ -110,6 +118,14 @@ function LinearAlgebra.ldiv!(x::GenericBatchedFactorization, y::AbstractMatrix)
         LinearAlgebra.ldiv!(Fᵢ, yᵢ)
     end
     return y
+end
+
+function ldiv!!(x::GenericBatchedFactorization, y::AbstractMatrix)
+    if size(x, 1) == size(x, 2) # Square matrix
+        LinearAlgebra.ldiv!(x, y)
+        return y
+    end
+    return x \ y
 end
 
 end
