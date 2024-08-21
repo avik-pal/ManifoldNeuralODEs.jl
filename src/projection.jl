@@ -143,6 +143,50 @@ function perform_single_factorize_manifold_projection!(
     return
 end
 
-function perform_robust_manifold_projection!(integrator, proj::ManifoldProjection, u, _, t)
-    error("Robust Manifold Projection not implemented yet...")
+function perform_robust_manifold_projection!(
+        integrator, proj::ManifoldProjection, u::AbstractArray{T, N}, _, t) where {T, N}
+    us = prod(size(u)[1:(N - 1)])
+
+    fetch_zλ = @closure zλ -> begin
+        z′ = view(zλ, 1:us, :)
+        λ′ = view(zλ, (us + 1):size(zλ, 1), :)
+        return z′, λ′
+    end
+
+    f = @closure (zλ, u) -> begin
+        z′, λ′ = fetch_zλ(zλ)
+        z′ = reshape(z′, size(u))
+
+        # TODO: use `vector_jacobian_product` here
+        J = if proj.manifold_jacobian === nothing
+            batched_jacobian(Base.Fix2(proj.g, t), proj.jacobian_ad, z′)
+        else
+            proj.manifold_jacobian(z′, t)
+        end
+
+        Jᵀλ′ = BatchedOps.vec(batched_mul(
+            BatchedOps.adjoint(J), BatchedOps.reshape(λ′, :, 1)))
+        z_resid = z′ .- u .- Jᵀλ′
+
+        return vcat(z_resid, proj.g(z′, t))
+    end
+
+    λ = BatchedOps.vec(zero(proj.g(u, t)))
+
+    internal_prob = NonlinearProblem(
+        NonlinearFunction{false}(f), vcat(BatchedOps.vec(u), λ), u)
+    sol = solve(internal_prob, BatchedNewtonRaphson(proj.jacobian_ad); proj.kwargs...)
+
+    if sol isa SciMLBase.NonlinearSolution
+        if !SciMLBase.successful_retcode(sol.retcode)
+            SciMLBase.terminate!(integrator, sol.retcode)
+        else
+            uₛ = reshape(first(fetch_zλ(sol.u))[1:us, :], size(u))
+            copyto!(integrator.u, uₛ)
+        end
+    else  # Tracing based AD will come here
+        error("Support for $(typeof(sol)) not implemented yet...")
+    end
+
+    return
 end
