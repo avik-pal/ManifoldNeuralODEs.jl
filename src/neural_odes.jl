@@ -64,8 +64,8 @@ end
 
 function StabilizedODEFunction(f::ODEFunction, g, γ; manifold_jacobian=nothing,
         jacobian_ad=AutoForwardDiff(), augment_dim=nothing)
-    iip = SciMLBase.isinplace(f)
-    @assert !iip "StabilizedODEFunction does not support inplace ODEFunctions."
+    @assert !SciMLBase.isinplace(f) "StabilizedODEFunction does not support inplace \
+                                     ODEFunctions."
 
     Fg = @closure (u, t) -> begin
         if manifold_jacobian === nothing
@@ -109,8 +109,11 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N
     u₀ = node.augment_dim === nothing ? x :
          cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
 
+    init_g = node.g(x, first(node.tspan))
+    constraints = @closure (u, t) -> node.g(u, t) .- init_g
+
     odef = StabilizedODEFunction(
-        ODEFunction{false}(dudt), node.g, node.γ; node.jacobian_ad,
+        ODEFunction{false}(dudt), constraints, node.γ; node.jacobian_ad,
         node.manifold_jacobian, node.augment_dim)
     sol = solve(ODEProblem(odef, u₀, node.tspan, ps), node.solver;
         sensealg=TrackerAdjoint(), node.kwargs...)

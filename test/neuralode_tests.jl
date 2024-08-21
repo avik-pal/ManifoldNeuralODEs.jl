@@ -4,17 +4,15 @@ using ManifoldNeuralODEs
 
 u0 = rand(Float32, 2, 32)
 
-total_energy = sum(abs2, u0; dims=1)
-
 dynamics(u, p, t) = vcat(u[2:2, :], -u[1:1, :])
 
-constraints(u, t) = reshape(sum(abs2, u; dims=1) .- total_energy, 1, :)
+constraints(u, t) = reshape(sum(abs2, u; dims=1), 1, :)
 
 constraints_jac(u, t) = reshape(2 .* u, 1, size(u)...)
 
 TEST_SETUP = [(TrackerAdjoint(), constraints_jac), (TrackerAdjoint(), nothing)]
 
-export u0, total_energy, dynamics, constraints, constraints_jac, TEST_SETUP
+export u0, dynamics, constraints, constraints_jac, TEST_SETUP
 
 end
 
