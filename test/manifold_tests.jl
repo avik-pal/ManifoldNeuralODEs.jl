@@ -67,8 +67,6 @@ end
             callback=SimpleManifoldProjection(constraints_corrected; save=false,
                 manifold_jacobian), saveat=Δt)
 
-        @show maximum(map(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t)))
-
         @test maximum(map(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t))) <
               1e-9
     end
@@ -85,7 +83,22 @@ end
             callback=ManifoldProjection(constraints_corrected; save=false,
                 manifold_jacobian), saveat=Δt)
 
-        @show maximum(map(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t)))
+        @test maximum(map(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t))) <
+              1e-9
+    end
+end
+
+@testitem "Two Body Problem: ManifoldProjection (Robust)" setup=[TwoBodyProblemSetup] begin
+    using OrdinaryDiffEq
+
+    (u₀, H, Δt, tspan, constraints_corrected) = TwoBodyProblemSetup.problem_setup()
+
+    @testset "$(manifold_jacobian)" for manifold_jacobian in (nothing, constraints_jacobian)
+        prob = ODEProblem(dynamics, u₀, tspan, nothing)
+        sol = solve(prob, Vern9(); abstol=1e-9, reltol=1e-9,
+            callback=ManifoldProjection(
+                constraints_corrected; save=false, single_factorize=false,
+                manifold_jacobian), saveat=Δt)
 
         @test maximum(map(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t))) <
               1e-9
