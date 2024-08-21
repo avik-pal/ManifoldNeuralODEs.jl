@@ -29,6 +29,6 @@ export NeuralODE, StabilizedNeuralODE
 
 export SingleFactorizeBatchedNewtonRaphson, BatchedNewtonRaphson
 
-export SimpleManifoldProjection
+export SimpleManifoldProjection, ManifoldProjection
 
 end

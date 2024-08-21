@@ -62,3 +62,87 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, _, t)
     copyto!(integrator.u, u′)
     return
 end
+
+@concrete struct ManifoldProjection <: AbstractManifoldProjectionAlgorithm
+    g
+    jacobian_ad
+    manifold_jacobian
+    kwargs
+    single_factorize::Bool
+end
+
+function ManifoldProjection(
+        g; jacobian_ad=AutoForwardDiff(), manifold_jacobian=nothing,
+        save=true, single_factorize::Bool=true, kwargs...)
+    affect! = ManifoldProjection(
+        g, jacobian_ad, manifold_jacobian, kwargs, single_factorize)
+    return DiscreteCallback(Returns(true), affect!; save_positions=(false, save))
+end
+
+function perform_affect!(integrator, proj::ManifoldProjection, u, p, t)
+    if proj.single_factorize
+        return perform_single_factorize_manifold_projection!(integrator, proj, u, p, t)
+    else
+        return perform_robust_manifold_projection!(integrator, proj, u, p, t)
+    end
+end
+
+function perform_single_factorize_manifold_projection!(
+        integrator, proj::ManifoldProjection, u::AbstractArray{T, N}, _, t) where {T, N}
+    J = if proj.manifold_jacobian === nothing
+        batched_jacobian(Base.Fix2(proj.g, t), proj.jacobian_ad, u)
+    else
+        proj.manifold_jacobian(u, t)
+    end
+
+    us = prod(size(u)[1:(N - 1)])
+
+    uJ = vcat(BatchedOps.vec(u), BatchedOps.vec(J))
+
+    fetch_uJ = @closure uJ -> begin
+        u′ = view(uJ, 1:us, :)
+        J′ = reshape(view(uJ, (us + 1):size(uJ, 1), :), size(J))
+        return u′, J′
+    end
+
+    f = @closure (λ, uJ) -> begin
+        u′, J′ = fetch_uJ(uJ)
+        return proj.g(
+            reshape(
+                u′ .+
+                BatchedOps.vec(batched_mul(  # views cause trouble with LV / Polyester
+                    BatchedOps.adjoint(J′), BatchedOps.reshape(λ, :, 1))),
+                size(u)), t)
+    end
+
+    approx_jac = @closure (_, uJ) -> begin
+        J′ = last(fetch_uJ(uJ))
+        return batched_mul(J′, BatchedOps.adjoint(J′))
+    end
+
+    λ = zero(proj.g(u, t))
+
+    internal_prob = NonlinearProblem(NonlinearFunction{false}(f), λ, uJ)
+    internal_alg = SingleFactorizeBatchedNewtonRaphson(approx_jac)
+    sol = solve(internal_prob, internal_alg; proj.kwargs...)
+
+    if sol isa SciMLBase.NonlinearSolution
+        if !SciMLBase.successful_retcode(sol.retcode)
+            SciMLBase.terminate!(integrator, sol.retcode)
+        else
+            uₛ = u .+ reshape(
+                BatchedOps.vec(batched_matmul(
+                    BatchedOps.adjoint(J), BatchedOps.reshape(sol.u, :, 1))),
+                size(u))
+            copyto!(integrator.u, uₛ)
+        end
+    else  # Tracing based AD will come here
+        error("Support for $(typeof(sol)) not implemented yet...")
+    end
+
+    return
+end
+
+function perform_robust_manifold_projection!(integrator, proj::ManifoldProjection, u, _, t)
+    error("Robust Manifold Projection not implemented yet...")
+end

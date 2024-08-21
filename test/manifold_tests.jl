@@ -1,6 +1,6 @@
 @testsetup module TwoBodyProblemSetup
 
-using Random
+using Random, StableRNGs
 
 function initial_conditions(rng::AbstractRNG, ::Type{T}, N::Int) where {T}
     e = (1 // 2) .* (rand(rng, T, N) ./ 5) # eccentricity drawn from [0.5, 0.7]
@@ -35,15 +35,7 @@ function constraints_jacobian(u, _)
     return reshape(stack((p2, -p1, -q2, q1); dims=1), 1, 4, :)
 end
 
-export initial_conditions, dynamics, constraints, constraints_jacobian, hamiltonian
-
-end
-
-# Here we are exclusively testing our solver's ability to handle the constraints
-# and the manifold jacobian. We are not using the neural ode machinery here.
-@testitem "Two Body Problem" setup=[TwoBodyProblemSetup] begin
-    using OrdinaryDiffEq, StableRNGs
-
+function problem_setup()
     rng = StableRNG(1234)
 
     u₀ = initial_conditions(rng, Float64, 10)
@@ -55,15 +47,47 @@ end
 
     constraints_corrected = (u, t) -> constraints(u, t) .- constraints(u₀, 0.0)
 
-    prob = ODEProblem(dynamics, u₀, tspan, nothing)
-    sol = solve(prob, Vern9(); abstol=1e-9, reltol=1e-9,
-        callback=SimpleManifoldProjection(constraints_corrected; save=false), saveat=Δt)
+    return (u₀, H, Δt, tspan, constraints_corrected)
+end
 
-    @test maximum(map(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t))) < 1e-9
+export initial_conditions, dynamics, constraints, constraints_jacobian, hamiltonian
 
-    sol = solve(prob, Vern9(); abstol=1e-9, reltol=1e-9,
-        callback=SimpleManifoldProjection(
-            constraints_corrected; save=false, manifold_jacobian=constraints_jacobian), saveat=Δt)
+end
 
-    @test maximum(map(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t))) < 1e-9
+# Here we are exclusively testing our solver's ability to handle the constraints
+# and the manifold jacobian. We are not using the neural ode machinery here.
+@testitem "Two Body Problem: SimpleManifoldProjection" setup=[TwoBodyProblemSetup] begin
+    using OrdinaryDiffEq
+
+    (u₀, H, Δt, tspan, constraints_corrected) = TwoBodyProblemSetup.problem_setup()
+
+    @testset "$(manifold_jacobian)" for manifold_jacobian in (nothing, constraints_jacobian)
+        prob = ODEProblem(dynamics, u₀, tspan, nothing)
+        sol = solve(prob, Vern9(); abstol=1e-9, reltol=1e-9,
+            callback=SimpleManifoldProjection(constraints_corrected; save=false,
+                manifold_jacobian), saveat=Δt)
+
+        @show maximum(map(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t)))
+
+        @test maximum(map(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t))) <
+              1e-9
+    end
+end
+
+@testitem "Two Body Problem: ManifoldProjection" setup=[TwoBodyProblemSetup] begin
+    using OrdinaryDiffEq
+
+    (u₀, H, Δt, tspan, constraints_corrected) = TwoBodyProblemSetup.problem_setup()
+
+    @testset "$(manifold_jacobian)" for manifold_jacobian in (nothing, constraints_jacobian)
+        prob = ODEProblem(dynamics, u₀, tspan, nothing)
+        sol = solve(prob, Vern9(); abstol=1e-9, reltol=1e-9,
+            callback=ManifoldProjection(constraints_corrected; save=false,
+                manifold_jacobian), saveat=Δt)
+
+        @show maximum(map(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t)))
+
+        @test maximum(map(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t))) <
+              1e-9
+    end
 end
