@@ -3,9 +3,9 @@ module ManifoldNeuralODEs
 using Reexport: @reexport
 
 using ArrayInterface, ADTypes, ConcreteStructs, FastClosures, Functors, Random
-@reexport using Lux, LuxLib
+@reexport using Lux, LuxLib, NNlib
 using ChainRulesCore, Tracker, Zygote
-@reexport using OrdinaryDiffEq, SciMLSensitivity
+@reexport using OrdinaryDiffEqTsit5, SciMLSensitivity
 using LinearSolve, LinearAlgebra, DiffEqCallbacks, SciMLBase
 
 using SimpleNonlinearSolve: AbstractSimpleNonlinearSolveAlgorithm, ImmutableNonlinearProblem
@@ -21,11 +21,32 @@ include("neural_odes.jl")
 include("projection.jl")
 include("nonlinear_solve.jl")
 
+# !!!Hack warning!!!
+const LuxLibTrackerExt = Base.get_extension(LuxLib, :LuxLibTrackerExt)
+
+function LuxLibTrackerExt.tracker_data(t::Tracker.TrackedArray{
+        <:Any,
+        <:Any,
+        <:Union{
+            <:SciMLBase.NonlinearSolution,
+            Base.ReshapedArray{<:Any, <:Any, <:SciMLBase.NonlinearSolution}
+        }})
+    u = Tracker.data(t)
+    u isa SciMLBase.NonlinearSolution && return u.u
+    return reshape(ancestor(u).u, size(u))
+end
+
+function CRC.rrule(::Type{NNlib.BatchedAdjoint}, x::AbstractArray{T, 3}) where {T}
+    ∇BatchedAdjoint(Δx) = NoTangent(), parent(Δx)
+    return NNlib.BatchedAdjoint(x), ∇BatchedAdjoint
+end
+
 export ones_like, zeros_like, fill_like
 export stateless_apply_with_zygote_grad
 export BatchedOps
+export NeuralODESolution
 
-export NeuralODE, StabilizedNeuralODE
+export NeuralODE, StabilizedNeuralODE, ManifoldProjectedNeuralODE
 
 export SingleFactorizeBatchedNewtonRaphson, BatchedNewtonRaphson
 

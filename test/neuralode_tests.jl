@@ -27,16 +27,16 @@ end
 
         ∂x, ∂ps = Zygote.gradient(u0, ps) do x, p
             ŷ, _ = node(x, p, st)
-            return sum(abs2, ŷ[:, :, end])
+            return sum(abs2, ŷ.u[end])
         end
 
         ∂x_fd = ForwardDiff.gradient(u0) do x
             ŷ, _ = node(x, ps, st)
-            return sum(abs2, ŷ[:, :, end])
+            return sum(abs2, ŷ.u[end])
         end
         ∂ps_fd = ForwardDiff.gradient(ps) do p
             ŷ, _ = node(u0, p, st)
-            return sum(abs2, ŷ[:, :, end])
+            return sum(abs2, ŷ.u[end])
         end
 
         @test ∂x≈∂x_fd atol=1e-3 rtol=1e-3
@@ -59,16 +59,16 @@ end
 
         ∂x, ∂ps = Zygote.gradient(u0, ps) do x, p
             ŷ, _ = node(x, p, st)
-            return sum(abs2, ŷ[:2, :, end])
+            return sum(abs2, ŷ.u[end])
         end
 
         ∂x_fd = ForwardDiff.gradient(u0) do x
             ŷ, _ = node(x, ps, st)
-            return sum(abs2, ŷ[:2, :, end])
+            return sum(abs2, ŷ.u[end])
         end
         ∂ps_fd = ForwardDiff.gradient(ps) do p
             ŷ, _ = node(u0, p, st)
-            return sum(abs2, ŷ[:2, :, end])
+            return sum(abs2, ŷ.u[end])
         end
 
         @test ∂x≈∂x_fd atol=1e-3 rtol=1e-3
@@ -82,8 +82,8 @@ end
     model = Chain(Dense(2 => 32, tanh), Dense(32 => 2))
 
     for (sensealg, manifold_jacobian) in TEST_SETUP
-        node = StabilizedNeuralODE(
-            model, constraints, 10.0f0, (0.0f0, 1.0f0); sensealg, manifold_jacobian)
+        node = StabilizedNeuralODE(model, constraints, 1.0f0, (0.0f0, 1.0f0),
+            Tsit5(); sensealg, manifold_jacobian)
 
         ps, st = Lux.setup(StableRNG(0), node)
         ps = ComponentArray(ps)
@@ -97,11 +97,11 @@ end
 
         ∂x, ∂ps = Zygote.gradient(u0, ps) do x, p
             ŷ, _ = node(x, p, st)
-            return sum(abs2, ŷ[:, :, end])
+            return sum(abs2, ŷ.u[end])
         end
 
-        @test ∂x !== nothing
-        @test ∂ps !== nothing
+        @test ∂x !== nothing && all(isfinite, ∂x) && all(≤(1.0f5), abs.(∂x))
+        @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
     end
 end
 
@@ -111,7 +111,7 @@ end
     model = Chain(Dense(4 => 32, tanh), Dense(32 => 4))
 
     for (sensealg, manifold_jacobian) in TEST_SETUP
-        node = StabilizedNeuralODE(model, constraints, 10.0f0, (0.0f0, 1.0f0);
+        node = StabilizedNeuralODE(model, constraints, 1.0f0, (0.0f0, 1.0f0);
             sensealg, manifold_jacobian, augment_dim=(2,))
 
         ps, st = Lux.setup(StableRNG(0), node)
@@ -127,10 +127,39 @@ end
 
         ∂x, ∂ps = Zygote.gradient(u0, ps) do x, p
             ŷ, _ = node(x, p, st)
-            return sum(abs2, ŷ[:2, :, end])
+            return sum(abs2, ŷ.u[end])
         end
 
-        @test ∂x !== nothing
-        @test ∂ps !== nothing
+        @test ∂x !== nothing && all(isfinite, ∂x) && all(≤(1.0f5), abs.(∂x))
+        @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
+    end
+end
+
+@testitem "Manifold Projected Neural ODE" setup=[NeuralODETestDynamics] begin
+    using ComponentArrays, ManifoldNeuralODEs, StableRNGs, Zygote, Statistics
+
+    model = Chain(Dense(2 => 32, tanh), Dense(32 => 2))
+
+    for (sensealg, manifold_jacobian) in TEST_SETUP
+        node = ManifoldProjectedNeuralODE(
+            model, constraints, (0.0f0, 1.0f0); sensealg, manifold_jacobian)
+
+        ps, st = Lux.setup(StableRNG(0), node)
+        ps = ComponentArray(ps)
+
+        @test size(last(first(node(u0, ps, st)).u)) == size(u0)
+
+        sol = first(node(u0, ps, st))
+        init_g = node.g(u0, first(node.tspan))
+        cons_vals = [g .- init_g for g in constraints.(sol.u, sol.t)]
+        @test maximum(maximum(abs, cons_val) for cons_val in cons_vals) < 0.05
+
+        ∂x, ∂ps = Zygote.gradient(u0, ps) do x, p
+            ŷ, _ = node(x, p, st)
+            return sum(abs2, ŷ.u[end])
+        end
+
+        @test ∂x !== nothing && all(isfinite, ∂x) && all(≤(1.0f5), abs.(∂x))
+        @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
     end
 end

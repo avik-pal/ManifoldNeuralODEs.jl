@@ -120,7 +120,7 @@ function perform_single_factorize_manifold_projection!(
         return batched_mul(J′, BatchedOps.adjoint(J′))
     end
 
-    λ = zero(proj.g(u, t))
+    λ = ArrayInterface.aos_to_soa(zero(proj.g(u, t)))
 
     internal_prob = NonlinearProblem(NonlinearFunction{false}(f), λ, uJ)
     internal_alg = SingleFactorizeBatchedNewtonRaphson(approx_jac)
@@ -136,7 +136,13 @@ function perform_single_factorize_manifold_projection!(
                 size(u))
             copyto!(integrator.u, uₛ)
         end
-    else  # Tracing based AD will come here
+    elseif sol isa Tracker.TrackedArray
+        uₛ = u .+ reshape(
+            BatchedOps.vec(batched_matmul(
+                BatchedOps.adjoint(J), BatchedOps.reshape(sol, :, 1))),
+            size(u))
+        integrator.u = uₛ
+    else
         error("Support for $(typeof(sol)) not implemented yet...")
     end
 

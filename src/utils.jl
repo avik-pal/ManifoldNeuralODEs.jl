@@ -44,6 +44,66 @@ end
 
 default_abstol(::Type{T}) where {T} = real(oneunit(T)) * (eps(real(one(T))))^(4 // 5)
 
+@concrete struct NeuralODESolution
+    u
+    t
+end
+
+function Base.convert(::Type{T}, sol::NeuralODESolution) where {T <: AbstractArray}
+    return convert(T, stack(sol.u; dims=ndims(first(sol.u))))
+end
+
+function ancestor(x)
+    parent(x) === x && return x
+    return ancestor(parent(x))
+end
+
+unique_points(sol::ODESolution; kwargs...) = unique_points(sol.u, sol.t; kwargs...)
+
+function unique_points(u_initial, t_initial; saveat=nothing, kwargs...)
+    res, t, _ = unique_points_internal(u_initial, t_initial; saveat, kwargs...)
+    return res, t
+end
+
+function unique_points_internal(u_initial, t_initial; saveat=nothing, kwargs...)
+    # TODO: consider saveat
+    @assert saveat===nothing "saveat is not supported yet..."
+    t = unique(t_initial)
+    res = Vector{eltype(u_initial)}(undef, length(t))
+    idxs = Vector{Int}(undef, length(t))
+    i = length(t)
+    for (j, (uⱼ, tⱼ)) in enumerate(zip(reverse(u_initial), reverse(t_initial)))
+        if isequal(tⱼ, t[i])
+            res[i] = uⱼ
+            idxs[i] = length(u_initial) - j + 1
+            i -= 1
+            i ≤ 0 && break
+        end
+    end
+    return res, t, idxs
+end
+
+function CRC.rrule(::typeof(unique_points), sol::ODESolution; kwargs...)
+    u_initial, t_initial = sol.u, sol.t
+    res, t, idxs = unique_points_internal(u_initial, t_initial; kwargs...)
+    function ∇unique_points((Δres′, Δt′))
+        Δres, Δt = CRC.unthunk(Δres′), CRC.unthunk(Δt′)
+        ∂u_initial = zero(u_initial)
+        ∂t_initial = zero(t_initial)
+        for (i, idx) in enumerate(idxs)
+            if !(Δres[i] isa NoTangent || Δres[i] isa ZeroTangent)
+                ∂u_initial[idx] = Δres[i]
+            end
+            if !(Δt[i] isa NoTangent || Δt[i] isa ZeroTangent)
+                ∂t_initial[idx] = Δt[i]
+            end
+        end
+        return (NoTangent(),
+            SciMLBase.build_solution(sol.prob, sol.alg, ∂t_initial, ∂u_initial))
+    end
+    return (res, t), ∇unique_points
+end
+
 # some batched functions
 module BatchedOps
 
