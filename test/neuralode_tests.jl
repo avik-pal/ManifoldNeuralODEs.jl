@@ -1,17 +1,15 @@
 @testsnippet NeuralODETestDynamics begin
+    using ManifoldNeuralODEs
 
-using ManifoldNeuralODEs
+    u0 = rand(Float32, 2, 32)
 
-u0 = rand(Float32, 2, 32)
+    dynamics(u, p, t) = vcat(u[2:2, :], -u[1:1, :])
 
-dynamics(u, p, t) = vcat(u[2:2, :], -u[1:1, :])
+    constraints(u, t) = reshape(sum(abs2, u; dims=1), 1, :)
 
-constraints(u, t) = reshape(sum(abs2, u; dims=1), 1, :)
+    constraints_jac(u, t) = reshape(2 .* u, 1, size(u)...)
 
-constraints_jac(u, t) = reshape(2 .* u, 1, size(u)...)
-
-TEST_SETUP = [(TrackerAdjoint(), constraints_jac), (TrackerAdjoint(), nothing)]
-
+    TEST_SETUP = [(TrackerAdjoint(), constraints_jac), (TrackerAdjoint(), nothing)]
 end
 
 @testitem "Neural ODE" setup=[NeuralODETestDynamics] begin
