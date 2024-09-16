@@ -1,7 +1,7 @@
 name = "ManifoldNeuralODEs"
 uuid = "9b78d030-b486-4cb5-9715-a5dabd4a205d"
 authors = ["Avik Pal <avikpal@mit.edu> and contributors"]
-version = "1.0.0-DEV"
+version = "1.0.0"
 
 [deps]
 ADTypes = "47edcb42-4c32-4615-8424-f2b9edc5f35b"
@@ -38,9 +38,9 @@ FastClosures = "0.3"
 Functors = "0.4.12"
 LinearAlgebra = "1.10"
 LinearSolve = "2.32.0"
-Lux = "0.5.65"
-LuxCore = "0.1.24"
-LuxLib = "0.3.44"
+Lux = "1"
+LuxCore = "1"
+LuxLib = "1"
 NNlib = "0.9.22"
 OrdinaryDiffEq = "6.87.0"
 Random = "1.10"

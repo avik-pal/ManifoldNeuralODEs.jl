@@ -1,4 +1,4 @@
-abstract type AbstractNeuralODE <: LuxCore.AbstractExplicitContainerLayer{(:model,)} end
+abstract type AbstractNeuralODE <: LuxCore.AbstractLuxWrapperLayer{:model} end
 
 function LuxCore.initialstates(rng::AbstractRNG, l::AbstractNeuralODE)
     return (; model=LuxCore.initialstates(rng, l.model), stats=AnyWrapper())
