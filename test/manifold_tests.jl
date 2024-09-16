@@ -1,4 +1,4 @@
-@testsetup module TwoBodyProblemSetup
+@testsnippet TwoBodyProblemSnippet begin
 
 using Random, StableRNGs
 
@@ -50,16 +50,14 @@ function problem_setup()
     return (u₀, H, Δt, tspan, constraints_corrected)
 end
 
-export initial_conditions, dynamics, constraints, constraints_jacobian, hamiltonian
-
 end
 
 # Here we are exclusively testing our solver's ability to handle the constraints
 # and the manifold jacobian. We are not using the neural ode machinery here.
-@testitem "Two Body Problem: SimpleManifoldProjection" setup=[TwoBodyProblemSetup] begin
+@testitem "Two Body Problem: SimpleManifoldProjection" setup=[TwoBodyProblemSnippet] begin
     using OrdinaryDiffEq
 
-    (u₀, H, Δt, tspan, constraints_corrected) = TwoBodyProblemSetup.problem_setup()
+    (u₀, H, Δt, tspan, constraints_corrected) = problem_setup()
 
     @testset "$(manifold_jacobian)" for manifold_jacobian in (nothing, constraints_jacobian)
         prob = ODEProblem(dynamics, u₀, tspan, nothing)
@@ -72,10 +70,10 @@ end
     end
 end
 
-@testitem "Two Body Problem: ManifoldProjection" setup=[TwoBodyProblemSetup] begin
+@testitem "Two Body Problem: ManifoldProjection" setup=[TwoBodyProblemSnippet] begin
     using OrdinaryDiffEq
 
-    (u₀, H, Δt, tspan, constraints_corrected) = TwoBodyProblemSetup.problem_setup()
+    (u₀, H, Δt, tspan, constraints_corrected) = problem_setup()
 
     @testset "$(manifold_jacobian)" for manifold_jacobian in (nothing, constraints_jacobian)
         prob = ODEProblem(dynamics, u₀, tspan, nothing)
@@ -88,10 +86,10 @@ end
     end
 end
 
-@testitem "Two Body Problem: ManifoldProjection (Robust)" setup=[TwoBodyProblemSetup] begin
+@testitem "Two Body Problem: ManifoldProjection (Robust)" setup=[TwoBodyProblemSnippet] begin
     using OrdinaryDiffEq
 
-    (u₀, H, Δt, tspan, constraints_corrected) = TwoBodyProblemSetup.problem_setup()
+    (u₀, H, Δt, tspan, constraints_corrected) = problem_setup()
 
     @testset "$(manifold_jacobian)" for manifold_jacobian in (nothing, constraints_jacobian)
         prob = ODEProblem(dynamics, u₀, tspan, nothing)

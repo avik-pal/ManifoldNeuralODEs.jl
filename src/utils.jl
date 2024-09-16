@@ -26,7 +26,7 @@ ArrayWithTime(x::AbstractArray{T, N}, time) where {T, N} = ArrayWithTime{T, N}(x
 
 Functors.@functor ArrayWithTime
 
-function LuxCore.apply(m::LuxCore.AbstractExplicitLayer, x::ArrayWithTime, ps, st)
+function LuxCore.apply(m::LuxCore.AbstractLuxLayer, x::ArrayWithTime, ps, st)
     y, stₙ = LuxCore.apply(m, x.array, ps, st)
     return ArrayWithTime(y, x.time), stₙ
 end
