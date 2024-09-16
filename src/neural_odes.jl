@@ -31,7 +31,7 @@ function (node::NeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
     stats = sol isa AbstractArray ? AnyWrapper() : AnyWrapper(sol.stats)
     stₙ = (; model=model.st, stats)
 
-    return sol, stₙ
+    return NeuralODESolution(sol.u, sol.t), stₙ
 end
 
 # Stabilized neural ODE: essentially a continuous relaxation of a DAE (our version)
@@ -109,7 +109,7 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N
     u₀ = node.augment_dim === nothing ? x :
          cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
 
-    init_g = node.g(x, first(node.tspan))
+    init_g = LuxLib.Utils.remove_tracking(node.g(x, first(node.tspan)))
     constraints = @closure (u, t) -> node.g(u, t) .- init_g
 
     odef = StabilizedODEFunction(
@@ -121,5 +121,49 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N
     stats = sol isa AbstractArray ? AnyWrapper() : AnyWrapper(sol.stats)
     stₙ = (; model=model.st, stats)
 
-    return sol, stₙ
+    return NeuralODESolution(sol.u, sol.t), stₙ
+end
+
+@concrete struct ManifoldProjectedNeuralODE <: AbstractNeuralODE
+    augment_dim
+    model
+    tspan
+    solver
+    kwargs
+    g
+    callback_fn
+end
+
+function ManifoldProjectedNeuralODE(
+        model, g::G, tspan, solver=Tsit5(); projection_function=ManifoldProjection,
+        jacobian_ad=AutoForwardDiff(), manifold_jacobian=nothing, projection_kwargs=(;),
+        callback=nothing, augment_dim=nothing, kwargs...) where {G}
+    callback_projection = @closure g -> projection_function(
+        g; manifold_jacobian, save=true, jacobian_ad, projection_kwargs...)
+    callback_fn = callback === nothing ? callback_projection :
+                  @closure g -> SciMLBase.CallbackSet(callback, callback_projection(g))
+    return ManifoldProjectedNeuralODE(augment_dim, model, tspan, solver, kwargs,
+        g, callback_fn)
+end
+
+function (node::ManifoldProjectedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
+    model = StatefulLuxLayer{true}(node.model, nothing, st.model)
+    dudt = @closure (u, p, t) -> model(ArrayWithTime(u, t), p).array
+
+    u₀ = node.augment_dim === nothing ? x :
+         cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
+
+    init_g = LuxLib.Utils.remove_tracking(node.g(u₀, first(node.tspan)))
+    constraints = @closure (u, t) -> node.g(u, t) .- init_g
+
+    prob = ODEProblem(ODEFunction{false}(dudt), u₀, node.tspan, ps)
+    sol = solve(prob, node.solver; callback=node.callback_fn(constraints),
+        sensealg=TrackerAdjoint(), node.kwargs...)
+
+    stats = sol isa AbstractArray ? AnyWrapper() : AnyWrapper(sol.stats)
+    stₙ = (; model=model.st, stats)
+
+    # Run some cleanups like storing only the last time-steps and if saveat is present then
+    # only save those time-steps
+    return NeuralODESolution(unique_points(sol; node.kwargs...)...), stₙ
 end
