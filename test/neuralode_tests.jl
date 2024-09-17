@@ -163,3 +163,33 @@ end
         @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
     end
 end
+
+@testitem "Augmented Manifold Projected Neural ODE" setup=[NeuralODETestDynamics] begin
+    using ComponentArrays, ManifoldNeuralODEs, StableRNGs, Zygote, Statistics
+
+    model = Chain(Dense(4 => 32, tanh), Dense(32 => 4))
+
+    for (sensealg, manifold_jacobian) in TEST_SETUP
+        node = ManifoldProjectedNeuralODE(
+            model, constraints, (0.0f0, 1.0f0); sensealg, manifold_jacobian, augment_dim=(2,))
+
+        ps, st = Lux.setup(StableRNG(0), node)
+        ps = ComponentArray(ps)
+
+        @test size(last(first(node(u0, ps, st)).u)) == (4, 32)
+
+        sol = first(node(u0, ps, st))
+        init_g = node.g(u0, first(node.tspan))
+        us = [u[1:2, :] for u in sol.u]
+        cons_vals = [g .- init_g for g in constraints.(us, sol.t)]
+        @test_broken maximum(maximum(abs, cons_val) for cons_val in cons_vals) < 0.05
+
+        ∂x, ∂ps = Zygote.gradient(u0, ps) do x, p
+            ŷ, _ = node(x, p, st)
+            return sum(abs2, ŷ.u[end])
+        end
+
+        @test ∂x !== nothing && all(isfinite, ∂x) && all(≤(1.0f5), abs.(∂x))
+        @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
+    end
+end
