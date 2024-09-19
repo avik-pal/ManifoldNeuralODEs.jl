@@ -47,10 +47,38 @@ default_abstol(::Type{T}) where {T} = real(oneunit(T)) * (eps(real(one(T))))^(4 
 @concrete struct NeuralODESolution
     u
     t
+    retcode::ReturnCode.T
+end
+
+function Base.show(io::IO, m::MIME"text/plain", sol::NeuralODESolution)
+    println(io, summary(sol), ":")
+    print("t: ")
+    show(io, m, sol.t)
+    print("\nu: ")
+    show(io, m, sol.u)
+end
+
+function Base.summary(sol::NeuralODESolution)
+    return "NeuralODESolution [Retcode: $(sol.retcode)] with state-size \
+            $(size(first(sol.u))) and $(length(sol.u)) time-steps"
 end
 
 function Base.convert(::Type{T}, sol::NeuralODESolution) where {T <: AbstractArray}
     return convert(T, stack(sol.u; dims=ndims(first(sol.u))))
+end
+
+get_sol_stats(sol::ODESolution) = sol.stats
+function get_sol_stats(sol::AbstractArray)
+    @warn "`get_sol_stats` is not defined for arrays of type: $(typeof(sol)). Returning \
+           `nothing`."
+    return nothing
+end
+
+get_retcode(sol::ODESolution) = sol.retcode
+function get_retcode(sol::AbstractArray)
+    @warn "`get_retcode` is not defined for arrays of type: $(typeof(sol)). Returning \
+           `ReturnCode.Default`."
+    return ReturnCode.Default
 end
 
 function ancestor(x)

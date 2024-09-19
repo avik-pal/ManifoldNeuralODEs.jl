@@ -7,6 +7,7 @@ using ArrayInterface, ADTypes, ConcreteStructs, FastClosures, Functors, Random
 using ChainRulesCore, Tracker, Zygote
 @reexport using OrdinaryDiffEqTsit5, SciMLSensitivity
 using LinearSolve, LinearAlgebra, DiffEqCallbacks, SciMLBase
+using Setfield
 
 using SimpleNonlinearSolve: AbstractSimpleNonlinearSolveAlgorithm, ImmutableNonlinearProblem
 
@@ -20,6 +21,8 @@ include("neural_odes.jl")
 # Core Implementation of our Algorithm
 include("projection.jl")
 include("nonlinear_solve.jl")
+
+include("multiple_shooting.jl")
 
 # !!!Hack warning!!!
 const LuxLibTrackerExt = Base.get_extension(LuxLib, :LuxLibTrackerExt)
