@@ -10,6 +10,10 @@
     constraints_jac(u, t) = reshape(2 .* u, 1, size(u)...)
 
     TEST_SETUP = [(TrackerAdjoint(), constraints_jac), (TrackerAdjoint(), nothing)]
+
+    # Setup some mock data for multiple_shooting
+    target = [rand(Float32, 2, 32) for _ in 1:32]
+    tsteps = range(0.0f0, 1.0f0, 32)
 end
 
 @testitem "Neural ODE" setup=[NeuralODETestDynamics] begin
@@ -17,7 +21,7 @@ end
 
     model = Chain(Dense(2 => 32, tanh), Dense(32 => 2))
 
-    for (sensealg, manifold_jacobian) in TEST_SETUP
+    @testset for (sensealg, manifold_jacobian) in TEST_SETUP
         node = NeuralODE(model, (0.0f0, 1.0f0); sensealg)
 
         ps, st = Lux.setup(StableRNG(0), node)
@@ -41,6 +45,17 @@ end
 
         @test ∂x≈∂x_fd atol=1e-3 rtol=1e-3
         @test ∂ps≈∂ps_fd atol=1e-3 rtol=1e-3
+
+        @testset "Multiple Shooting" begin
+            loss, sol, _, _ = multiple_shooting(node, ps, st, target, tsteps)
+            @test loss isa Real
+            @test sol isa NeuralODESolution
+
+            ∂ps = only(Zygote.gradient(ps) do p
+                return first(multiple_shooting(node, p, st, target, tsteps))
+            end)
+            @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
+        end
     end
 end
 
@@ -49,7 +64,7 @@ end
 
     model = Chain(Dense(4 => 32, tanh), Dense(32 => 4))
 
-    for (sensealg, manifold_jacobian) in TEST_SETUP
+    @testset for (sensealg, manifold_jacobian) in TEST_SETUP
         node = NeuralODE(model, (0.0f0, 1.0f0); sensealg, augment_dim=(2,))
 
         ps, st = Lux.setup(StableRNG(0), node)
@@ -73,6 +88,17 @@ end
 
         @test ∂x≈∂x_fd atol=1e-3 rtol=1e-3
         @test ∂ps≈∂ps_fd atol=1e-3 rtol=1e-3
+
+        # @testset "Multiple Shooting" begin
+        #     loss, sol, _, _ = multiple_shooting(node, ps, st, target, tsteps)
+        #     @test loss isa Real
+        #     @test sol isa NeuralODESolution
+
+        #     ∂ps = only(Zygote.gradient(ps) do p
+        #         return first(multiple_shooting(node, p, st, target, tsteps))
+        #     end)
+        #     @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
+        # end
     end
 end
 
@@ -81,7 +107,7 @@ end
 
     model = Chain(Dense(2 => 32, tanh), Dense(32 => 2))
 
-    for (sensealg, manifold_jacobian) in TEST_SETUP
+    @testset for (sensealg, manifold_jacobian) in TEST_SETUP
         node = StabilizedNeuralODE(model, constraints, 1.0f0, (0.0f0, 1.0f0),
             Tsit5(); sensealg, manifold_jacobian)
 
@@ -102,6 +128,17 @@ end
 
         @test ∂x !== nothing && all(isfinite, ∂x) && all(≤(1.0f5), abs.(∂x))
         @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
+
+        @testset "Multiple Shooting" begin
+            loss, sol, _, _ = multiple_shooting(node, ps, st, target, tsteps)
+            @test loss isa Real
+            @test sol isa NeuralODESolution
+
+            ∂ps = only(Zygote.gradient(ps) do p
+                return first(multiple_shooting(node, p, st, target, tsteps))
+            end)
+            @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
+        end
     end
 end
 
@@ -110,7 +147,7 @@ end
 
     model = Chain(Dense(4 => 32, tanh), Dense(32 => 4))
 
-    for (sensealg, manifold_jacobian) in TEST_SETUP
+    @testset for (sensealg, manifold_jacobian) in TEST_SETUP
         node = StabilizedNeuralODE(model, constraints, 1.0f0, (0.0f0, 1.0f0);
             sensealg, manifold_jacobian, augment_dim=(2,))
 
@@ -132,6 +169,17 @@ end
 
         @test ∂x !== nothing && all(isfinite, ∂x) && all(≤(1.0f5), abs.(∂x))
         @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
+
+        # @testset "Multiple Shooting" begin
+        #     loss, sol, _, _ = multiple_shooting(node, ps, st, target, tsteps)
+        #     @test loss isa Real
+        #     @test sol isa NeuralODESolution
+
+        #     ∂ps = only(Zygote.gradient(ps) do p
+        #         return first(multiple_shooting(node, p, st, target, tsteps))
+        #     end)
+        #     @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
+        # end
     end
 end
 
@@ -140,7 +188,7 @@ end
 
     model = Chain(Dense(2 => 32, tanh), Dense(32 => 2))
 
-    for (sensealg, manifold_jacobian) in TEST_SETUP
+    @testset for (sensealg, manifold_jacobian) in TEST_SETUP
         node = ManifoldProjectedNeuralODE(
             model, constraints, (0.0f0, 1.0f0); sensealg, manifold_jacobian)
 
@@ -161,6 +209,17 @@ end
 
         @test ∂x !== nothing && all(isfinite, ∂x) && all(≤(1.0f5), abs.(∂x))
         @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
+
+        # @testset "Multiple Shooting" begin
+        #     loss, sol, _, _ = multiple_shooting(node, ps, st, target, tsteps)
+        #     @test loss isa Real
+        #     @test sol isa NeuralODESolution
+
+        #     ∂ps = only(Zygote.gradient(ps) do p
+        #         return first(multiple_shooting(node, p, st, target, tsteps))
+        #     end)
+        #     @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
+        # end
     end
 end
 
@@ -169,7 +228,7 @@ end
 
     model = Chain(Dense(4 => 32, tanh), Dense(32 => 4))
 
-    for (sensealg, manifold_jacobian) in TEST_SETUP
+    @testset for (sensealg, manifold_jacobian) in TEST_SETUP
         node = ManifoldProjectedNeuralODE(
             model, constraints, (0.0f0, 1.0f0); sensealg, manifold_jacobian, augment_dim=(2,))
 
@@ -191,5 +250,16 @@ end
 
         @test ∂x !== nothing && all(isfinite, ∂x) && all(≤(1.0f5), abs.(∂x))
         @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
+
+        # @testset "Multiple Shooting" begin
+        #     loss, sol, _, _ = multiple_shooting(node, ps, st, target, tsteps)
+        #     @test loss isa Real
+        #     @test sol isa NeuralODESolution
+
+        #     ∂ps = only(Zygote.gradient(ps) do p
+        #         return first(multiple_shooting(node, p, st, target, tsteps))
+        #     end)
+        #     @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
+        # end
     end
 end
