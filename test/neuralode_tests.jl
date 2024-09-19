@@ -89,16 +89,16 @@ end
         @test ∂x≈∂x_fd atol=1e-3 rtol=1e-3
         @test ∂ps≈∂ps_fd atol=1e-3 rtol=1e-3
 
-        # @testset "Multiple Shooting" begin
-        #     loss, sol, _, _ = multiple_shooting(node, ps, st, target, tsteps)
-        #     @test loss isa Real
-        #     @test sol isa NeuralODESolution
+        @testset "Multiple Shooting" begin
+            loss, sol, _, _ = multiple_shooting(node, ps, st, target, tsteps)
+            @test loss isa Real
+            @test sol isa NeuralODESolution
 
-        #     ∂ps = only(Zygote.gradient(ps) do p
-        #         return first(multiple_shooting(node, p, st, target, tsteps))
-        #     end)
-        #     @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
-        # end
+            ∂ps = only(Zygote.gradient(ps) do p
+                return first(multiple_shooting(node, p, st, target, tsteps))
+            end)
+            @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
+        end
     end
 end
 
@@ -170,16 +170,16 @@ end
         @test ∂x !== nothing && all(isfinite, ∂x) && all(≤(1.0f5), abs.(∂x))
         @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
 
-        # @testset "Multiple Shooting" begin
-        #     loss, sol, _, _ = multiple_shooting(node, ps, st, target, tsteps)
-        #     @test loss isa Real
-        #     @test sol isa NeuralODESolution
+        @testset "Multiple Shooting" begin
+            loss, sol, _, _ = multiple_shooting(node, ps, st, target, tsteps)
+            @test loss isa Real
+            @test sol isa NeuralODESolution
 
-        #     ∂ps = only(Zygote.gradient(ps) do p
-        #         return first(multiple_shooting(node, p, st, target, tsteps))
-        #     end)
-        #     @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
-        # end
+            ∂ps = only(Zygote.gradient(ps) do p
+                return first(multiple_shooting(node, p, st, target, tsteps))
+            end)
+            @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
+        end
     end
 end
 
@@ -210,6 +210,7 @@ end
         @test ∂x !== nothing && all(isfinite, ∂x) && all(≤(1.0f5), abs.(∂x))
         @test ∂ps !== nothing && all(isfinite, ∂ps) && all(≤(1.0f5), abs.(∂ps))
 
+        # TODO: saveat not supported yet
         # @testset "Multiple Shooting" begin
         #     loss, sol, _, _ = multiple_shooting(node, ps, st, target, tsteps)
         #     @test loss isa Real
