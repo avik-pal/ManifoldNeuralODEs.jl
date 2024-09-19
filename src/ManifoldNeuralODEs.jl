@@ -48,6 +48,7 @@ export ones_like, zeros_like, fill_like
 export stateless_apply_with_zygote_grad
 export BatchedOps
 export NeuralODESolution
+export multiple_shooting
 
 export NeuralODE, StabilizedNeuralODE, ManifoldProjectedNeuralODE
 
