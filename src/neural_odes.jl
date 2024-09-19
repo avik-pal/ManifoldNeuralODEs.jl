@@ -1,7 +1,8 @@
 abstract type AbstractNeuralODE <: LuxCore.AbstractLuxWrapperLayer{:model} end
 
 function LuxCore.initialstates(rng::AbstractRNG, l::AbstractNeuralODE)
-    return (; model=LuxCore.initialstates(rng, l.model), stats=AnyWrapper())
+    return (; model=LuxCore.initialstates(rng, l.model),
+        stats=AnyWrapper(), multiple_shooting=false)
 end
 
 # A basic neural ODE
@@ -28,8 +29,9 @@ function (node::NeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
     sol = solve(ODEProblem(ODEFunction{false}(dudt), u₀, node.tspan, ps),
         node.solver; sensealg=TrackerAdjoint(), node.kwargs...)
 
-    stₙ = (; model=model.st, stats=AnyWrapper(get_sol_stats(sol)))
-
+    stₙ = (;
+        model=model.st, stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
+        st.multiple_shooting)
     return NeuralODESolution(sol.u, sol.t, get_retcode(sol)), stₙ
 end
 
@@ -117,8 +119,9 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N
     sol = solve(ODEProblem(odef, u₀, node.tspan, ps), node.solver;
         sensealg=TrackerAdjoint(), node.kwargs...)
 
-    stₙ = (; model=model.st, stats=AnyWrapper(get_sol_stats(sol)))
-
+    stₙ = (;
+        model=model.st, stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
+        st.multiple_shooting)
     return NeuralODESolution(sol.u, sol.t, get_retcode(sol)), stₙ
 end
 
@@ -158,8 +161,9 @@ function (node::ManifoldProjectedNeuralODE)(x::AbstractArray{T, N}, ps, st) wher
     sol = solve(prob, node.solver; callback=node.callback_fn(constraints),
         sensealg=TrackerAdjoint(), node.kwargs...)
 
-    stₙ = (; model=model.st, stats=AnyWrapper(get_sol_stats(sol)))
-
+    stₙ = (;
+        model=model.st, stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
+        st.multiple_shooting)
     # Run some cleanups like storing only the last time-steps and if saveat is present then
     # only save those time-steps
     return NeuralODESolution(unique_points(sol; node.kwargs...)..., get_retcode(sol)), stₙ
