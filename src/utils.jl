@@ -132,6 +132,12 @@ function CRC.rrule(::typeof(unique_points), sol::ODESolution; kwargs...)
     return (res, t), ∇unique_points
 end
 
+function merge_stats(stats1, stats2)
+    stats1 === nothing && return stats2
+    stats2 === nothing && return stats1
+    return merge(stats1, stats2)
+end
+
 # some batched functions
 module BatchedOps
 

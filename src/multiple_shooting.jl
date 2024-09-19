@@ -1,31 +1,44 @@
-function multiple_shooting(model::StatefulLuxLayer, ps, target, tsteps; nshoots=5, λ=100)
+function multiple_shooting(
+        model::AbstractNeuralODE, ps, st, target, tsteps; nshoots=5, λ=100)
     @assert nshoots > 1
     @assert length(tsteps) == length(target)
 
-    t0, t1 = model.model.tspan
+    t0, t1 = model.tspan
     T = promote_type(typeof(t0), typeof(t1))
     tsteps = T.(tsteps)
 
     datasize = length(tsteps)
     ranges = group_ranges(datasize, (datasize + 1) ÷ nshoots)
 
-    fn = @closure rg -> multiple_shooting_map_fn(rg, model, ps, target, tsteps)
-    sols_tsteps = map(fn, ranges)  # TODO: use threading here?? Might end up oversubscribing
+    @set! st.multiple_shooting = true
+
+    fold_op = let model = model, ps = ps, target = target, tsteps = tsteps
+        ((sols_tsteps_list, st), rg) -> begin
+            y, saveat, stₙ = multiple_shooting_map_fn(rg, model, ps, st, target, tsteps)
+            sols_tsteps_list === nothing && return (y, saveat), stₙ
+            return vcat(sols_tsteps_list, [(y, saveat)]), stₙ
+        end
+    end
+
+    sols_tsteps, stₙ = LuxOps.foldl_init(fold_op, ranges, (nothing, st))
 
     sol, collocation_loss = generate_consistent_multiple_shooting_solution(
         sols_tsteps, target)
 
     data_loss = mapreduce(MSELoss(), +, sol.u, target)
 
-    return data_loss + λ * collocation_loss, sol, (; data_loss, collocation_loss)
+    @set! stₙ.multiple_shooting = false
+
+    return data_loss + λ * collocation_loss, sol, (; data_loss, collocation_loss), stₙ
 end
 
-function multiple_shooting_map_fn(rg, model::StatefulLuxLayer, ps, target, tsteps)
+function multiple_shooting_map_fn(rg, model::AbstractNeuralODE, ps, st, target, tsteps)
     tspan = (tsteps[rg[1]], tsteps[rg[end]])
     saveat = tsteps[rg]
-    @set! model.model.tspan = tspan
-    @set! model.model.kwargs = (; model.model.kwargs..., saveat)
-    return model(target[rg[1]], ps), saveat
+    @set! model.tspan = tspan
+    @set! model.kwargs = (; model.kwargs..., saveat)
+    y, stₙ = model(target[rg[1]], ps, st)
+    return y, saveat, stₙ
 end
 
 function group_ranges(datasize::Integer, groupsize::Integer)
