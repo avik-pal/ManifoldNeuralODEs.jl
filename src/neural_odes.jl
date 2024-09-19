@@ -28,10 +28,9 @@ function (node::NeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
     sol = solve(ODEProblem(ODEFunction{false}(dudt), u₀, node.tspan, ps),
         node.solver; sensealg=TrackerAdjoint(), node.kwargs...)
 
-    stats = sol isa AbstractArray ? AnyWrapper() : AnyWrapper(sol.stats)
-    stₙ = (; model=model.st, stats)
+    stₙ = (; model=model.st, stats=AnyWrapper(get_sol_stats(sol)))
 
-    return NeuralODESolution(sol.u, sol.t), stₙ
+    return NeuralODESolution(sol.u, sol.t, get_retcode(sol)), stₙ
 end
 
 # Stabilized neural ODE: essentially a continuous relaxation of a DAE (our version)
@@ -118,10 +117,9 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N
     sol = solve(ODEProblem(odef, u₀, node.tspan, ps), node.solver;
         sensealg=TrackerAdjoint(), node.kwargs...)
 
-    stats = sol isa AbstractArray ? AnyWrapper() : AnyWrapper(sol.stats)
-    stₙ = (; model=model.st, stats)
+    stₙ = (; model=model.st, stats=AnyWrapper(get_sol_stats(sol)))
 
-    return NeuralODESolution(sol.u, sol.t), stₙ
+    return NeuralODESolution(sol.u, sol.t, get_retcode(sol)), stₙ
 end
 
 @concrete struct ManifoldProjectedNeuralODE <: AbstractNeuralODE
@@ -160,10 +158,9 @@ function (node::ManifoldProjectedNeuralODE)(x::AbstractArray{T, N}, ps, st) wher
     sol = solve(prob, node.solver; callback=node.callback_fn(constraints),
         sensealg=TrackerAdjoint(), node.kwargs...)
 
-    stats = sol isa AbstractArray ? AnyWrapper() : AnyWrapper(sol.stats)
-    stₙ = (; model=model.st, stats)
+    stₙ = (; model=model.st, stats=AnyWrapper(get_sol_stats(sol)))
 
     # Run some cleanups like storing only the last time-steps and if saveat is present then
     # only save those time-steps
-    return NeuralODESolution(unique_points(sol; node.kwargs...)...), stₙ
+    return NeuralODESolution(unique_points(sol; node.kwargs...)..., get_retcode(sol)), stₙ
 end
