@@ -25,7 +25,10 @@ function multiple_shooting(
     sol, collocation_loss = generate_consistent_multiple_shooting_solution(
         sols_tsteps, target)
 
-    data_loss = mapreduce(MSELoss(), +, sol.u, target)
+    data_loss = mapreduce(+, sol.u, target) do ŷ, y
+        ŷ = view(ŷ, axes(y)...)
+        return MSELoss()(ŷ, y)
+    end
 
     @set! stₙ.multiple_shooting = false
 
@@ -79,7 +82,8 @@ function generate_consistent_multiple_shooting_solution(sols, tsteps, target)
             end
         end
         if SciMLBase.successful_retcode(sols[end].retcode)
-            collocation_loss += loss_fn(last(last(sols).u), target[end]) # TODO: augmentation case?
+            last_sol = view(last(last(sols).u), axes(target[end])...)
+            collocation_loss += loss_fn(last_sol, target[end])
         end
 
         return full_sol, collocation_loss ./ (length(sols) + 1)
@@ -95,7 +99,8 @@ function generate_consistent_multiple_shooting_solution(sols, tsteps, target)
     for i in (firstindex(sols) + 1):lastindex(sols)
         collocation_loss += loss_fn(first(sols[i].u), last(sols[i - 1].u))
     end
-    collocation_loss += loss_fn(last(last(sols).u), target[end])  # TODO: augmentation case?
+    last_sol = view(last(last(sols).u), axes(target[end])...)
+    collocation_loss += loss_fn(last_sol, target[end])
 
     return full_sol, collocation_loss ./ (length(sols) + 1)
 end
