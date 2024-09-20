@@ -98,7 +98,7 @@ function unique_points(u_initial, t_initial, tspan; saveat=nothing, kwargs...)
     idxs = Vector{Int}(undef, length(t))
     i = length(t)
     for (j, (uⱼ, tⱼ)) in enumerate(zip(reverse(u_initial), reverse(t_initial)))
-        if isequal(tⱼ, t[i])
+        if tⱼ ≈ t[i]
             res[i] = uⱼ
             idxs[i] = length(u_initial) - j + 1
             i -= 1
