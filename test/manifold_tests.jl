@@ -64,8 +64,7 @@ end
             callback=SimpleManifoldProjection(constraints_corrected; save=false,
                 manifold_jacobian), saveat=Δt)
 
-        @test maximum(map(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t))) <
-              1e-9
+        @test maximum(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t)) < 1e-9
     end
 end
 
@@ -80,8 +79,7 @@ end
             callback=ManifoldProjection(constraints_corrected; save=false,
                 manifold_jacobian), saveat=Δt)
 
-        @test maximum(map(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t))) <
-              1e-9
+        @test maximum(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t)) < 1e-9
     end
 end
 
@@ -97,7 +95,6 @@ end
                 constraints_corrected; save=false, single_factorize=false,
                 manifold_jacobian), saveat=Δt)
 
-        @test maximum(map(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t))) <
-              1e-9
+        @test maximum(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t)) < 1e-9
     end
 end
