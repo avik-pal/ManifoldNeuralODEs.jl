@@ -86,17 +86,14 @@ function ancestor(x)
     return ancestor(parent(x))
 end
 
-unique_points(sol::ODESolution; kwargs...) = unique_points(sol.u, sol.t; kwargs...)
-
-function unique_points(u_initial, t_initial; saveat=nothing, kwargs...)
-    res, t, _ = unique_points_internal(u_initial, t_initial; saveat, kwargs...)
+function unique_points(sol::ODESolution; kwargs...)
+    res, t, _ = unique_points(sol.u, sol.t, sol.prob.tspan; kwargs...)
     return res, t
 end
 
-function unique_points_internal(u_initial, t_initial; saveat=nothing, kwargs...)
-    # TODO: consider saveat
-    @assert saveat===nothing "saveat is not supported yet..."
-    t = unique(t_initial)
+function unique_points(u_initial, t_initial, tspan; saveat=nothing, kwargs...)
+    saveat isa Number && (saveat = first(tspan):saveat:last(tspan))
+    t = saveat !== nothing ? eltype(t_initial).(saveat) : unique(t_initial)
     res = Vector{eltype(u_initial)}(undef, length(t))
     idxs = Vector{Int}(undef, length(t))
     i = length(t)
@@ -113,7 +110,7 @@ end
 
 function CRC.rrule(::typeof(unique_points), sol::ODESolution; kwargs...)
     u_initial, t_initial = sol.u, sol.t
-    res, t, idxs = unique_points_internal(u_initial, t_initial; kwargs...)
+    res, t, idxs = unique_points(u_initial, t_initial, sol.prob.tspan; kwargs...)
     function ∇unique_points((Δres′, Δt′))
         Δres, Δt = CRC.unthunk(Δres′), CRC.unthunk(Δt′)
         ∂u_initial = zero.(u_initial)
