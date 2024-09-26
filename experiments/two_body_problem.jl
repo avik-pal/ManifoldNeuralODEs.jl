@@ -6,8 +6,6 @@ begin
     @info "Current Environment Stack:" LOAD_PATH
 end
 
-(@isdefined(includet) ? includet : include)("common.jl")
-
 using ManifoldNeuralODEs, OrdinaryDiffEq, LinearAlgebra, Random, StableRNGs
 using JLD2
 using CairoMakie
