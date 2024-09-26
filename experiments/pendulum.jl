@@ -5,12 +5,6 @@ begin
     @info "Current Environment Stack:" LOAD_PATH
 end
 
-if @isdefined(includet)
-    includet("common.jl")
-else
-    include("common.jl")
-end
-
 using ManifoldNeuralODEs, OrdinaryDiffEq, LinearAlgebra
 using CairoMakie
 
