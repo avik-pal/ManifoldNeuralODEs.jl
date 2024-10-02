@@ -96,15 +96,22 @@ function unique_points(u_initial, t_initial, tspan; saveat=nothing, kwargs...)
     t = saveat !== nothing ? eltype(t_initial).(saveat) : unique(t_initial)
     res = Vector{eltype(u_initial)}(undef, length(t))
     idxs = Vector{Int}(undef, length(t))
-    i = length(t)
-    for (j, (uⱼ, tⱼ)) in enumerate(zip(reverse(u_initial), reverse(t_initial)))
-        if tⱼ ≈ t[i]
-            res[i] = uⱼ
-            idxs[i] = length(u_initial) - j + 1
-            i -= 1
-            i ≤ 0 && break
+    idx_search_end = length(t_initial)
+    for (i, tᵢ) in enumerate(reverse(t))
+        idx = searchsortedlast(view(t_initial, 1:idx_search_end), tᵢ)
+        if idx != 0 && t_initial[idx] ≈ tᵢ
+            res[end - i + 1] = u_initial[idx]
+            idxs[end - i + 1] = idx
+            idx_search_end = idx
         end
     end
+    bad_idx_start = findfirst(!Base.Fix1(isassigned, res), eachindex(res))
+    bad_idx_start === nothing && return res, t, idxs
+    @warn "`unique_points` found $(bad_idx_start - 1) unique points instead of \
+           $(length(t))."
+    resize!(res, bad_idx_start - 1)
+    resize!(idxs, bad_idx_start - 1)
+    resize!(t, bad_idx_start - 1)
     return res, t, idxs
 end
 
@@ -138,7 +145,8 @@ end
 function split_data_into_overlapping_batches(ode_data::Vector{<:AbstractArray},
         time_data::Vector{<:Number}, time_length_each::Integer, tjump::Integer)
     # XXX: should we do a stochastic split here?
-    X_data, t_data, target_data = [], [], []
+    X_data, t_data, target_data = (eltype(ode_data)[], typeof(time_data)[],
+        typeof(ode_data)[])
     for start_idx in 1:tjump:(length(time_data) - time_length_each)
         push!(X_data, ode_data[start_idx])
         push!(t_data, time_data[start_idx:(start_idx + time_length_each - 1)])
@@ -151,6 +159,15 @@ function split_data_into_overlapping_batches(ode_data::Vector{<:AbstractArray},
         push!(target_data, ode_data[idx:(idx + time_length_each - 1)])
     end
     return X_data, t_data, target_data
+end
+
+function compute_mse_loss(pred_data::AbstractVector{<:AbstractArray},
+        target_data::AbstractVector{<:AbstractArray})
+    loss = mapreduce(+, pred_data, view(target_data, 1:length(pred_data))) do ŷ, y
+        ŷ = view(ŷ, axes(y)...)
+        return MSELoss()(ŷ, y)
+    end
+    return loss / length(pred_data)
 end
 
 # some batched functions
