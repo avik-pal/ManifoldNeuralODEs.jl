@@ -51,6 +51,7 @@ export NeuralODESolution
 export multiple_shooting
 
 export NeuralODE, StabilizedNeuralODE, ManifoldProjectedNeuralODE
+export ArbitraryTimeNeuralODE
 
 export SingleFactorizeBatchedNewtonRaphson, BatchedNewtonRaphson
 

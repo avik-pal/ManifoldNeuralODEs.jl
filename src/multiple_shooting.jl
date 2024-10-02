@@ -12,7 +12,9 @@ function multiple_shooting(
 
     @set! st.multiple_shooting = true
 
-    fold_op = let model = model, ps = ps, target = target, tsteps = tsteps
+    fold_op = let model = ArbitraryTimeNeuralODE(model), ps = ps, target = target,
+        tsteps = tsteps
+
         ((sols_tsteps_list, st), rg) -> begin
             y, saveat, stₙ = multiple_shooting_map_fn(rg, model, ps, st, target, tsteps)
             sols_tsteps_list === nothing && return (y, saveat), stₙ
@@ -35,13 +37,10 @@ function multiple_shooting(
     return data_loss + λ * collocation_loss, sol, (; data_loss, collocation_loss), stₙ
 end
 
-function multiple_shooting_map_fn(rg, model::AbstractNeuralODE, ps, st, target, tsteps)
-    tspan = (tsteps[rg[1]], tsteps[rg[end]])
-    saveat = tsteps[rg]
-    @set! model.tspan = tspan
-    @set! model.kwargs = (; model.kwargs..., saveat)
-    y, stₙ = model(target[rg[1]], ps, st)
-    return y, saveat, stₙ
+function multiple_shooting_map_fn(rg, model::ArbitraryTimeNeuralODE, ps, st, target, tsteps)
+    tsteps′ = tsteps[rg]
+    y, stₙ = model((target[rg[1]], tsteps′), ps, st)
+    return y, tsteps′, stₙ
 end
 
 function group_ranges(datasize::Integer, groupsize::Integer)
