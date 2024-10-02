@@ -135,6 +135,24 @@ function merge_stats(stats1, stats2)
     return merge(stats1, stats2)
 end
 
+function split_data_into_overlapping_batches(ode_data::Vector{<:AbstractArray},
+        time_data::Vector{<:Number}, time_length_each::Integer, tjump::Integer)
+    # XXX: should we do a stochastic split here?
+    X_data, t_data, target_data = [], [], []
+    for start_idx in 1:tjump:(length(time_data) - time_length_each)
+        push!(X_data, ode_data[start_idx])
+        push!(t_data, time_data[start_idx:(start_idx + time_length_each - 1)])
+        push!(target_data, ode_data[start_idx:(start_idx + time_length_each - 1)])
+    end
+    if !isequal(last(last(t_data)), last(time_data))
+        idx = length(time_data) - time_length_each + 1
+        push!(X_data, ode_data[idx])
+        push!(t_data, time_data[idx:(idx + time_length_each - 1)])
+        push!(target_data, ode_data[idx:(idx + time_length_each - 1)])
+    end
+    return X_data, t_data, target_data
+end
+
 # some batched functions
 module BatchedOps
 

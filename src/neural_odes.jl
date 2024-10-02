@@ -168,3 +168,24 @@ function (node::ManifoldProjectedNeuralODE)(x::AbstractArray{T, N}, ps, st) wher
     # only save those time-steps
     return NeuralODESolution(unique_points(sol; node.kwargs...)..., get_retcode(sol)), stₙ
 end
+
+# Wrapper over the previous models
+@concrete struct ArbitraryTimeNeuralODE <: LuxCore.AbstractLuxWrapperLayer{:node}
+    node <: AbstractNeuralODE
+end
+
+function (node::ArbitraryTimeNeuralODE)((x, ts), ps, st)
+    internal_node = update_ts(node.node, ts)
+    return internal_node(x, ps, st)
+end
+
+function update_ts(node::AbstractNeuralODE, ts::Tuple)
+    @set! node.tspan = ts
+    return node
+end
+
+function update_ts(node::AbstractNeuralODE, ts)
+    @set! node.tspan = (ts[1], ts[end])
+    @set! node.kwargs = (; node.kwargs..., saveat=ts)
+    return node
+end
