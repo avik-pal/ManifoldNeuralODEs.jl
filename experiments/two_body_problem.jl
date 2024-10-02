@@ -6,7 +6,10 @@ begin
     @info "Current Environment Stack:" LOAD_PATH
 end
 
-using ManifoldNeuralODEs, OrdinaryDiffEq, LinearAlgebra, Random, StableRNGs
+using ManifoldNeuralODEs, OrdinaryDiffEq, LinearAlgebra, Random, StableRNGs, Boltz,
+      ComponentArrays
+using Optimization, OptimizationOptimJL, OptimizationOptimisers, LineSearches
+using OnlineStats, Printf, Statistics
 using JLD2
 using CairoMakie
 
@@ -118,4 +121,62 @@ function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
     return target_points, target_tsteps
 end
 
-target_points, target_tsteps = generate_training_data()
+target_points, target_tsteps = generate_training_data();
+
+# TODO: make a proper function for this
+u0_data, ts_data, target_data = ManifoldNeuralODEs.split_data_into_overlapping_batches(
+    target_points, target_tsteps, 16, 2);
+
+device_iterator = DeviceIterator(cpu_device(), zip(u0_data, ts_data, target_data));
+
+base_model = Layers.MLP(4, (64, 64, 2), tanh)
+second_order_model = @compact(; model=base_model) do u
+    q1, q2, p1, p2 = eachrow(u)
+    p1̇_dot, p2̇_dot = eachrow(model(u))
+    @return stack((p1, p2, p1̇_dot, p2̇_dot); dims=1)
+end
+
+# node = ArbitraryTimeNeuralODE(
+#     NeuralODE(second_order_model, extrema(target_tsteps), Tsit5(); abstol=1e-5,
+#     reltol=1e-3, saveat=target_tsteps, save_everystep=false),
+# )
+
+node = ArbitraryTimeNeuralODE(
+    ManifoldProjectedNeuralODE(second_order_model, constraints, extrema(target_tsteps),
+    Tsit5(); abstol=1e-5, reltol=1e-3, saveat=target_tsteps, save_everystep=false),
+)
+
+ps, st = Lux.setup(Random.default_rng(), node) |> f64;
+ps = ComponentArray(ps);
+
+smodel = StatefulLuxLayer{true}(node, nothing, st)
+
+function loss_function(θ, (u0s, ts, targets))
+    pred = smodel((u0s, ts), θ)
+    return ManifoldNeuralODEs.compute_mse_loss(pred.u, targets)
+end
+
+running_loss = OnlineStats.CircBuff(Float64, 32; rev=true)
+
+function simple_callback(opt_state, loss)
+    fit!(running_loss, loss)
+    if opt_state.iter % 10 == 1
+        m = mean(OnlineStats.value(running_loss))
+        s = std(OnlineStats.value(running_loss))
+        @printf "[%5d] loss: %.6f (mean: %.6f, std: %.6f)\n" opt_state.iter loss m s
+    end
+    return false
+end
+
+opt_func = OptimizationFunction(loss_function, AutoZygote())
+opt_prob = OptimizationProblem(opt_func, ps, device_iterator)
+
+res_adam = solve(
+    opt_prob, Optimisers.Adam(0.001f0); epochs=10, callback=simple_callback)
+
+opt_prob2 = OptimizationProblem(
+    opt_func, res_adam.u, (target_points[1], target_tsteps, target_points))
+
+res_lbfgs = solve(
+    opt_prob2, BFGS(); maxiters=1000, callback=simple_callback,
+    allow_f_increases=true)
