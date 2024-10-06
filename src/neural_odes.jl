@@ -1,7 +1,7 @@
 abstract type AbstractNeuralODE <: LuxCore.AbstractLuxWrapperLayer{:model} end
 
 function LuxCore.initialstates(rng::AbstractRNG, l::AbstractNeuralODE)
-    return (; model=LuxCore.initialstates(rng, l.model),
+    return (; model=LuxCore.initialstates(rng, l.model), training=Val(true),
         stats=AnyWrapper(), multiple_shooting=false)
 end
 
@@ -31,7 +31,10 @@ function (node::NeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
 
     stₙ = (;
         model=model.st, stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
-        st.multiple_shooting)
+        st.multiple_shooting, st.training
+    )
+
+    st.training isa Val{false} && return sol, stₙ
     return NeuralODESolution(sol.u, sol.t, get_retcode(sol)), stₙ
 end
 
@@ -121,7 +124,10 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N
 
     stₙ = (;
         model=model.st, stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
-        st.multiple_shooting)
+        st.multiple_shooting, st.training
+    )
+
+    st.training isa Val{false} && return sol, stₙ
     return NeuralODESolution(sol.u, sol.t, get_retcode(sol)), stₙ
 end
 
@@ -163,7 +169,10 @@ function (node::ManifoldProjectedNeuralODE)(x::AbstractArray{T, N}, ps, st) wher
 
     stₙ = (;
         model=model.st, stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
-        st.multiple_shooting)
+        st.multiple_shooting, st.training
+    )
+
+    st.training isa Val{false} && return sol, stₙ
     # Run some cleanups like storing only the last time-steps and if saveat is present then
     # only save those time-steps
     return NeuralODESolution(unique_points(sol; node.kwargs...)..., get_retcode(sol)), stₙ
@@ -178,6 +187,8 @@ function (node::ArbitraryTimeNeuralODE)((x, ts), ps, st)
     internal_node = update_ts(node.node, ts)
     return internal_node(x, ps, st)
 end
+
+update_ts(node::AbstractNeuralODE, ::Nothing) = node
 
 function update_ts(node::AbstractNeuralODE, ts::Tuple)
     @set! node.tspan = ts
