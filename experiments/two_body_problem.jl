@@ -8,7 +8,8 @@ end
 
 using ManifoldNeuralODEs, OrdinaryDiffEq, LinearAlgebra, Random, StableRNGs, Boltz,
       ComponentArrays, ArrayInterface
-using Optimization, OptimizationOptimJL, OptimizationOptimisers, LineSearches
+using Optimization, OptimizationOptimJL, OptimizationOptimisers, LineSearches,
+      ParameterSchedulers
 using OnlineStats, Printf, Statistics
 using JLD2
 
@@ -126,13 +127,16 @@ function train_model(
         kind::Symbol;
         seed::Integer=1234,
         # Optimization
-        minibatch_optimizer=Optimisers.Adam(0.001f0), minibatch_scheduler=nothing,
+        minibatch_optimizer=Optimisers.Adam(0.005f0),
         minibatch_epochs=100,
+        minibatch_scheduler=CosAnneal(
+            minibatch_optimizer.eta, minibatch_optimizer.eta / 10, minibatch_epochs * 10
+        ),
         fullbactch_optimizer=LBFGS(), fullbatch_maxiters=250,
         # Dataloader options
         time_length_each::Integer=16, tjump::Integer=2,
         # Model options
-        nhidden::Integer=2, hidden_dims::Integer=64, solver=Tsit5(), gamma=1.0f0,
+        nhidden::Integer=3, hidden_dims::Integer=64, solver=Tsit5(), gamma=1.0f0,
         ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false),
         # Plotting/Visualization
         plot_to_file=!isdefined(Main, :VSCodeServer),
@@ -149,17 +153,17 @@ function train_model(
         target_points, target_tsteps, time_length_each, tjump)
     device_iterator = DeviceIterator(cpu_device(), zip(u0_data, ts_data, target_data))
 
-    base_model = Layers.MLP(nhidden, (ntuple(Returns(hidden_dims), nhidden)..., 2), tanh)
+    base_model = Layers.MLP(4, (ntuple(Returns(hidden_dims), nhidden)..., 2), tanh)
     second_order_model = SecondOrderDynamics(base_model)
 
     if kind == :vanilla
         node = NeuralODE(
-            second_order_model, extrema(target_tsteps), Tsit5();
+            second_order_model, extrema(target_tsteps), solver;
             ode_solver_options...
         )
     elseif kind == :projected
         node = ManifoldProjectedNeuralODE(
-            second_order_model, constraints, extrema(target_tsteps), Tsit5();
+            second_order_model, constraints, extrema(target_tsteps), solver;
             manifold_jacobian=constraints_jacobian, jacobian_ad=AutoForwardDiff(),
             ode_solver_options...
         )
@@ -170,6 +174,7 @@ function train_model(
     end
 
     model = ArbitraryTimeNeuralODE(node)
+
     ps, st = Lux.setup(rng, model)
     ps = ComponentArray(ps)
 
@@ -189,15 +194,28 @@ function train_model(
     @printf "Starting Minibatch Training...\n"
 
     running_loss = OnlineStats.CircBuff(eltype(loss_initial), 32; rev=true)
+    lr_buff = OnlineStats.CircBuff(eltype(minibatch_scheduler(1)), 32; rev=true)
 
-    # TODO: Scheduler
     simple_callback = (opt_state, loss) -> begin
+        if minibatch_scheduler !== nothing
+            eta = minibatch_scheduler(opt_state.iter)
+            Optimisers.adjust!(opt_state.original, eta)
+        else
+            eta = minibatch_optimizer.eta
+        end
+
         fit!(running_loss, loss)
+        fit!(lr_buff, eta)
+
         if mod1(opt_state.iter, print_every) == 1
             m = mean(OnlineStats.value(running_loss))
             s = std(OnlineStats.value(running_loss))
             s = isnan(s) ? 0.0 : s
-            @printf "[Minibatch Training] [%5d] Loss: %.6f (%.6f ± %.6f)\n" opt_state.iter loss m s
+            eta_mean = mean(OnlineStats.value(lr_buff))
+            eta_std = std(OnlineStats.value(lr_buff))
+            eta_std = isnan(eta_std) ? 0.0 : eta_std
+            @printf "[Minibatch Training] [%6d]\tLoss: %.6f (%.6f ± %.6f)\tLR: %.6f \
+                     (%.6f ± %.6f)\n" opt_state.iter loss m s eta eta_mean eta_std
         end
         return false
     end
@@ -220,11 +238,12 @@ function train_model(
 
     simple_callback = (opt_state, loss) -> begin
         fit!(running_loss, loss)
-        if mod1(opt_state.iter, print_every) == 1 || opt_state.iter == fullbatch_maxiters
+        if mod1(opt_state.iter, print_every) == 1
             m = mean(OnlineStats.value(running_loss))
             s = std(OnlineStats.value(running_loss))
             s = isnan(s) ? 0.0 : s
-            @printf "[Fullbatch Training] [%5d] Loss: %.6f (%.6f ± %.6f)\n" opt_state.iter loss m s
+            @printf "[Fullbatch Training] [%6d]\tLoss: %.6f (%.6f ± \
+                     %.6f)\n" opt_state.iter loss m s
         end
         return false
     end
@@ -244,6 +263,12 @@ function train_model(
     return res_fullbatch.u
 end
 
-train_model(:vanilla; seed=1234, minibatch_epochs=100, fullbatch_maxiters=250)
+train_model(
+    :vanilla;
+    seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
+)
 
-train_model(:projected; seed=1234, minibatch_epochs=100, fullbatch_maxiters=250)
+train_model(
+    :projected;
+    seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
+)

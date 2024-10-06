@@ -103,7 +103,7 @@ function unique_points(u_initial, t_initial, tspan; saveat=nothing, kwargs...)
             res[end - i + 1] = u_initial[idx]
             idxs[end - i + 1] = idx
             idx_search_end = idx
-        elseif t_initial[idx + 1] ≈ tᵢ
+        elseif idx + 1 ≤ length(t_initial) && t_initial[idx + 1] ≈ tᵢ
             res[end - i + 1] = u_initial[idx + 1]
             idxs[end - i + 1] = idx + 1
             idx_search_end = idx + 1
