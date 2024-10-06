@@ -11,7 +11,8 @@ using ManifoldNeuralODEs, OrdinaryDiffEq, LinearAlgebra, Random, StableRNGs, Bol
 using Optimization, OptimizationOptimJL, OptimizationOptimisers, LineSearches
 using OnlineStats, Printf, Statistics
 using JLD2
-using CairoMakie
+
+@isdefined(includet) ? includet("plotting.jl") : include("plotting.jl")
 
 function initial_conditions(rng::AbstractRNG, ::Type{T}, N::Int) where {T}
     e = (1 // 2) .+ (rand(rng, T, N) ./ 5) # eccentricity drawn from [0.5, 0.7]
@@ -138,18 +139,20 @@ end
 
 # node = ArbitraryTimeNeuralODE(
 #     NeuralODE(second_order_model, extrema(target_tsteps), Tsit5(); abstol=1e-5,
-#     reltol=1e-3, saveat=target_tsteps, save_everystep=false),
+#     reltol=1e-3, save_everystep=false),
 # )
 
 node = ArbitraryTimeNeuralODE(
     ManifoldProjectedNeuralODE(second_order_model, constraints, extrema(target_tsteps),
-    Tsit5(); abstol=1e-5, reltol=1e-3, saveat=target_tsteps, save_everystep=false),
+    Tsit5(); abstol=1e-5, reltol=1e-3, save_everystep=false),
 )
 
 ps, st = Lux.setup(Random.default_rng(), node) |> f64;
 ps = ComponentArray(ps);
 
 smodel = StatefulLuxLayer{true}(node, nothing, st)
+
+predictions, _ = node((target_points[1], nothing), ps, Lux.testmode(st))
 
 function loss_function(θ, (u0s, ts, targets))
     pred = smodel((u0s, ts), θ)
