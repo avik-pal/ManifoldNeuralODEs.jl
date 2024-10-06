@@ -14,6 +14,7 @@ using OnlineStats, Printf, Statistics
 using JLD2
 
 @isdefined(includet) ? includet("plotting.jl") : include("plotting.jl")
+@isdefined(includet) ? includet("common.jl") : include("common.jl")
 
 function initial_conditions(rng::AbstractRNG, ::Type{T}, N::Int) where {T}
     e = (1 // 2) .+ (rand(rng, T, N) ./ 5) # eccentricity drawn from [0.5, 0.7]
@@ -140,7 +141,7 @@ function train_model(
         ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false),
         # Plotting/Visualization
         plot_to_file=!isdefined(Main, :VSCodeServer),
-        print_every=100
+        print_every=25
 )
     rng = Random.default_rng()
     Random.seed!(rng, seed)
@@ -168,7 +169,11 @@ function train_model(
             ode_solver_options...
         )
     elseif kind == :stabilized
-        error("Not implemented yet!")
+        node = StabilizedNeuralODE(
+            second_order_model, constraints, gamma, extrema(target_tsteps), solver;
+            manifold_jacobian=constraints_jacobian, jacobian_ad=AutoForwardDiff(),
+            ode_solver_options...
+        )
     else
         error("Unknown kind of model: $(kind)")
     end
@@ -193,10 +198,15 @@ function train_model(
     # Minibatch Training
     @printf "Starting Minibatch Training...\n"
 
-    running_loss = OnlineStats.CircBuff(eltype(loss_initial), 32; rev=true)
-    lr_buff = OnlineStats.CircBuff(eltype(minibatch_scheduler(1)), 32; rev=true)
+    running_loss = OnlineStats.CircBuff(eltype(loss_initial), print_every; rev=true)
+    lr_buff = OnlineStats.CircBuff(eltype(minibatch_scheduler(1)), print_every; rev=true)
+    running_time = OnlineStats.CircBuff(Float64, print_every; rev=true)
+    cur_time = time()
 
     simple_callback = (opt_state, loss) -> begin
+        elapsed_time = time() - cur_time
+        fit!(running_time, elapsed_time)
+
         if minibatch_scheduler !== nothing
             eta = minibatch_scheduler(opt_state.iter)
             Optimisers.adjust!(opt_state.original, eta)
@@ -208,15 +218,21 @@ function train_model(
         fit!(lr_buff, eta)
 
         if mod1(opt_state.iter, print_every) == 1
-            m = mean(OnlineStats.value(running_loss))
-            s = std(OnlineStats.value(running_loss))
-            s = isnan(s) ? 0.0 : s
-            eta_mean = mean(OnlineStats.value(lr_buff))
-            eta_std = std(OnlineStats.value(lr_buff))
-            eta_std = isnan(eta_std) ? 0.0 : eta_std
+            loss_mean = get_sensible_estimator(mean, running_loss)
+            loss_std = get_sensible_estimator(std, running_loss)
+
+            eta_mean = get_sensible_estimator(mean, lr_buff)
+            eta_std = get_sensible_estimator(std, lr_buff)
+
+            time_mean = get_sensible_estimator(mean, running_time)
+            time_std = get_sensible_estimator(std, running_time)
+
             @printf "[Minibatch Training] [%6d]\tLoss: %.6f (%.6f ± %.6f)\tLR: %.6f \
-                     (%.6f ± %.6f)\n" opt_state.iter loss m s eta eta_mean eta_std
+                     (%.6f ± %.6f)\tTime (s/iter): %.6f (%.6f ± \
+                     %.6f)\n" opt_state.iter loss loss_mean loss_std eta eta_mean eta_std elapsed_time time_mean time_std
         end
+
+        cur_time = time()
         return false
     end
 
@@ -234,17 +250,27 @@ function train_model(
 
     # Fullbatch Training
     @printf "Starting Fullbatch Training...\n"
-    running_loss = OnlineStats.CircBuff(eltype(loss_initial), 32; rev=true)
+    running_loss = OnlineStats.CircBuff(eltype(loss_initial), print_every; rev=true)
+    running_time = OnlineStats.CircBuff(Float64, print_every; rev=true)
+    cur_time = time()
 
     simple_callback = (opt_state, loss) -> begin
+        elapsed_time = time() - cur_time
+        fit!(running_time, elapsed_time)
         fit!(running_loss, loss)
+
         if mod1(opt_state.iter, print_every) == 1
-            m = mean(OnlineStats.value(running_loss))
-            s = std(OnlineStats.value(running_loss))
-            s = isnan(s) ? 0.0 : s
-            @printf "[Fullbatch Training] [%6d]\tLoss: %.6f (%.6f ± \
-                     %.6f)\n" opt_state.iter loss m s
+            loss_mean = get_sensible_estimator(mean, running_loss)
+            loss_std = get_sensible_estimator(std, running_loss)
+
+            time_mean = get_sensible_estimator(mean, running_time)
+            time_std = get_sensible_estimator(std, running_time)
+
+            @printf "[Fullbatch Training] [%6d]\tLoss: %.6f (%.6f ± %.6f)\tTime (s/iter): \
+                     %.6f (%.6f ± %.6f)\n" opt_state.iter loss loss_mean loss_std elapsed_time time_mean time_std
         end
+
+        cur_time = time()
         return false
     end
 
@@ -270,5 +296,10 @@ train_model(
 
 train_model(
     :projected;
+    seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
+)
+
+train_model(
+    :stabilized;
     seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
 )
