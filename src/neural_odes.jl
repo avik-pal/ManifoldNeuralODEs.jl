@@ -1,8 +1,10 @@
 abstract type AbstractNeuralODE <: LuxCore.AbstractLuxWrapperLayer{:model} end
 
 function LuxCore.initialstates(rng::AbstractRNG, l::AbstractNeuralODE)
-    return (; model=LuxCore.initialstates(rng, l.model), training=Val(true),
-        stats=AnyWrapper(), multiple_shooting=false)
+    return (;
+        model=LuxCore.initialstates(rng, l.model),
+        stats=AnyWrapper(), multiple_shooting=false, training=Val(true)
+    )
 end
 
 # A basic neural ODE
@@ -176,27 +178,4 @@ function (node::ManifoldProjectedNeuralODE)(x::AbstractArray{T, N}, ps, st) wher
     # Run some cleanups like storing only the last time-steps and if saveat is present then
     # only save those time-steps
     return NeuralODESolution(unique_points(sol; node.kwargs...)..., get_retcode(sol)), stₙ
-end
-
-# Wrapper over the previous models
-@concrete struct ArbitraryTimeNeuralODE <: LuxCore.AbstractLuxWrapperLayer{:node}
-    node <: AbstractNeuralODE
-end
-
-function (node::ArbitraryTimeNeuralODE)((x, ts), ps, st)
-    internal_node = update_ts(node.node, ts)
-    return internal_node(x, ps, st)
-end
-
-update_ts(node::AbstractNeuralODE, ::Nothing) = node
-
-function update_ts(node::AbstractNeuralODE, ts::Tuple)
-    @set! node.tspan = ts
-    return node
-end
-
-function update_ts(node::AbstractNeuralODE, ts)
-    @set! node.tspan = (ts[1], ts[end])
-    @set! node.kwargs = (; node.kwargs..., saveat=ts)
-    return node
 end

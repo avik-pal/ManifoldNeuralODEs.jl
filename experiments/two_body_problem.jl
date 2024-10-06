@@ -7,7 +7,7 @@ begin
 end
 
 using ManifoldNeuralODEs, OrdinaryDiffEq, LinearAlgebra, Random, StableRNGs, Boltz,
-      ComponentArrays
+      ComponentArrays, ArrayInterface
 using Optimization, OptimizationOptimJL, OptimizationOptimisers, LineSearches
 using OnlineStats, Printf, Statistics
 using JLD2
@@ -53,7 +53,7 @@ end
 
 function constraints_jacobian(u, _)
     q1, q2, p1, p2 = eachrow(u)
-    return reshape(stack((p2, -p1, -q2, q1); dims=1), 1, 4, :)
+    return ArrayInterface.aos_to_soa(reshape(stack((p2, -p1, -q2, q1); dims=1), 1, 4, :))
 end
 
 function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
@@ -122,64 +122,128 @@ function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
     return target_points, target_tsteps
 end
 
-target_points, target_tsteps = generate_training_data();
-
-# TODO: make a proper function for this
-u0_data, ts_data, target_data = ManifoldNeuralODEs.split_data_into_overlapping_batches(
-    target_points, target_tsteps, 16, 2);
-
-device_iterator = DeviceIterator(cpu_device(), zip(u0_data, ts_data, target_data));
-
-base_model = Layers.MLP(4, (64, 64, 2), tanh)
-second_order_model = @compact(; model=base_model) do u
-    q1, q2, p1, p2 = eachrow(u)
-    p1̇_dot, p2̇_dot = eachrow(model(u))
-    @return stack((p1, p2, p1̇_dot, p2̇_dot); dims=1)
-end
-
-# node = ArbitraryTimeNeuralODE(
-#     NeuralODE(second_order_model, extrema(target_tsteps), Tsit5(); abstol=1e-5,
-#     reltol=1e-3, save_everystep=false),
-# )
-
-node = ArbitraryTimeNeuralODE(
-    ManifoldProjectedNeuralODE(second_order_model, constraints, extrema(target_tsteps),
-    Tsit5(); abstol=1e-5, reltol=1e-3, save_everystep=false),
+function train_model(
+        kind::Symbol;
+        seed::Integer=1234,
+        # Optimization
+        minibatch_optimizer=Optimisers.Adam(0.001f0), minibatch_scheduler=nothing,
+        minibatch_epochs=100,
+        fullbactch_optimizer=LBFGS(), fullbatch_maxiters=250,
+        # Dataloader options
+        time_length_each::Integer=16, tjump::Integer=2,
+        # Model options
+        nhidden::Integer=2, hidden_dims::Integer=64, solver=Tsit5(), gamma=1.0f0,
+        ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false),
+        # Plotting/Visualization
+        plot_to_file=!isdefined(Main, :VSCodeServer),
+        print_every=100
 )
+    rng = Random.default_rng()
+    Random.seed!(rng, seed)
 
-ps, st = Lux.setup(Random.default_rng(), node) |> f64;
-ps = ComponentArray(ps);
+    target_points, target_tsteps = generate_training_data()
+    target_points = map(Broadcast.BroadcastFunction(Float32), target_points)
+    target_tsteps = Float32.(target_tsteps)
 
-smodel = StatefulLuxLayer{true}(node, nothing, st)
+    u0_data, ts_data, target_data = ManifoldNeuralODEs.split_data_into_overlapping_batches(
+        target_points, target_tsteps, time_length_each, tjump)
+    device_iterator = DeviceIterator(cpu_device(), zip(u0_data, ts_data, target_data))
 
-predictions, _ = node((target_points[1], nothing), ps, Lux.testmode(st))
+    base_model = Layers.MLP(nhidden, (ntuple(Returns(hidden_dims), nhidden)..., 2), tanh)
+    second_order_model = SecondOrderDynamics(base_model)
 
-function loss_function(θ, (u0s, ts, targets))
-    pred = smodel((u0s, ts), θ)
-    return ManifoldNeuralODEs.compute_mse_loss(pred.u, targets)
-end
-
-running_loss = OnlineStats.CircBuff(Float64, 32; rev=true)
-
-function simple_callback(opt_state, loss)
-    fit!(running_loss, loss)
-    if opt_state.iter % 10 == 1
-        m = mean(OnlineStats.value(running_loss))
-        s = std(OnlineStats.value(running_loss))
-        @printf "[%5d] loss: %.6f (mean: %.6f, std: %.6f)\n" opt_state.iter loss m s
+    if kind == :vanilla
+        node = NeuralODE(
+            second_order_model, extrema(target_tsteps), Tsit5();
+            ode_solver_options...
+        )
+    elseif kind == :projected
+        node = ManifoldProjectedNeuralODE(
+            second_order_model, constraints, extrema(target_tsteps), Tsit5();
+            manifold_jacobian=constraints_jacobian, jacobian_ad=AutoForwardDiff(),
+            ode_solver_options...
+        )
+    elseif kind == :stabilized
+        error("Not implemented yet!")
+    else
+        error("Unknown kind of model: $(kind)")
     end
-    return false
+
+    model = ArbitraryTimeNeuralODE(node)
+    ps, st = Lux.setup(rng, model)
+    ps = ComponentArray(ps)
+
+    smodel = StatefulLuxLayer{true}(model, nothing, st)
+
+    function loss_function(θ, (u0s, ts, targets))
+        pred = smodel((u0s, ts), θ)
+        return ManifoldNeuralODEs.compute_mse_loss(pred.u, targets)
+    end
+
+    loss_initial = loss_function(ps, (target_points[1], target_tsteps, target_points))
+
+    # TODO: Plotting in Callback
+    # TODO: Save Trained Model
+
+    # Minibatch Training
+    @printf "Starting Minibatch Training...\n"
+
+    running_loss = OnlineStats.CircBuff(eltype(loss_initial), 32; rev=true)
+
+    # TODO: Scheduler
+    simple_callback = (opt_state, loss) -> begin
+        fit!(running_loss, loss)
+        if mod1(opt_state.iter, print_every) == 1
+            m = mean(OnlineStats.value(running_loss))
+            s = std(OnlineStats.value(running_loss))
+            s = isnan(s) ? 0.0 : s
+            @printf "[Minibatch Training] [%5d] Loss: %.6f (%.6f ± %.6f)\n" opt_state.iter loss m s
+        end
+        return false
+    end
+
+    opt_func = OptimizationFunction(loss_function, AutoZygote())
+    opt_prob = OptimizationProblem(opt_func, ps, device_iterator)
+
+    res_minibatch = solve(
+        opt_prob, minibatch_optimizer;
+        maxiters=minibatch_epochs, callback=simple_callback
+    )
+
+    final_loss = loss_function(
+        res_minibatch.u, (target_points[1], target_tsteps, target_points))
+    @printf "Minibatch Training Completed. Final Loss: %.6f\n" final_loss
+
+    # Fullbatch Training
+    @printf "Starting Fullbatch Training...\n"
+    running_loss = OnlineStats.CircBuff(eltype(loss_initial), 32; rev=true)
+
+    simple_callback = (opt_state, loss) -> begin
+        fit!(running_loss, loss)
+        if mod1(opt_state.iter, print_every) == 1 || opt_state.iter == fullbatch_maxiters
+            m = mean(OnlineStats.value(running_loss))
+            s = std(OnlineStats.value(running_loss))
+            s = isnan(s) ? 0.0 : s
+            @printf "[Fullbatch Training] [%5d] Loss: %.6f (%.6f ± %.6f)\n" opt_state.iter loss m s
+        end
+        return false
+    end
+
+    opt_prob = OptimizationProblem(
+        opt_func, res_minibatch.u, (target_points[1], target_tsteps, target_points))
+
+    res_fullbatch = solve(
+        opt_prob, fullbactch_optimizer;
+        maxiters=fullbatch_maxiters, callback=simple_callback, allow_f_increases=true
+    )
+
+    final_loss = loss_function(
+        res_fullbatch.u, (target_points[1], target_tsteps, target_points))
+    @printf "Training Completed. Final Loss: %.6f\n" final_loss
+
+    return res_fullbatch.u
 end
 
-opt_func = OptimizationFunction(loss_function, AutoZygote())
-opt_prob = OptimizationProblem(opt_func, ps, device_iterator)
+train_model(:vanilla; seed=1234, minibatch_epochs=100, fullbatch_maxiters=250)
 
-res_adam = solve(
-    opt_prob, Optimisers.Adam(0.001f0); epochs=10, callback=simple_callback)
-
-opt_prob2 = OptimizationProblem(
-    opt_func, res_adam.u, (target_points[1], target_tsteps, target_points))
-
-res_lbfgs = solve(
-    opt_prob2, BFGS(); maxiters=1000, callback=simple_callback,
-    allow_f_increases=true)
+train_model(:projected; seed=1234, minibatch_epochs=100, fullbatch_maxiters=250)
