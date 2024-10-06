@@ -130,7 +130,7 @@ function train_model(
         minibatch_optimizer=Optimisers.Adam(0.005f0),
         minibatch_epochs=100,
         minibatch_scheduler=CosAnneal(
-            minibatch_optimizer.eta, minibatch_optimizer.eta / 10, minibatch_epochs * 10
+            minibatch_optimizer.eta, minibatch_optimizer.eta / 10, minibatch_epochs * 25
         ),
         fullbactch_optimizer=LBFGS(), fullbatch_maxiters=250,
         # Dataloader options
