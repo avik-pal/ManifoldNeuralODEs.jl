@@ -103,6 +103,10 @@ function unique_points(u_initial, t_initial, tspan; saveat=nothing, kwargs...)
             res[end - i + 1] = u_initial[idx]
             idxs[end - i + 1] = idx
             idx_search_end = idx
+        elseif t_initial[idx + 1] ≈ tᵢ
+            res[end - i + 1] = u_initial[idx + 1]
+            idxs[end - i + 1] = idx + 1
+            idx_search_end = idx + 1
         end
     end
     bad_idx_start = findfirst(!Base.Fix1(isassigned, res), eachindex(res))
