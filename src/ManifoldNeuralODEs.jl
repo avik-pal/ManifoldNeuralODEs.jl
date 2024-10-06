@@ -17,6 +17,7 @@ include("utils.jl")
 
 # Lux-level wrappers for baselines and our algorithm
 include("neural_odes.jl")
+include("models.jl")
 
 # Core Implementation of our Algorithm
 include("projection.jl")
@@ -52,6 +53,7 @@ export multiple_shooting
 
 export NeuralODE, StabilizedNeuralODE, ManifoldProjectedNeuralODE
 export ArbitraryTimeNeuralODE
+export SecondOrderDynamics
 
 export SingleFactorizeBatchedNewtonRaphson, BatchedNewtonRaphson
 
