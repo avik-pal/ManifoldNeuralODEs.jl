@@ -9,7 +9,7 @@ end
 using ManifoldNeuralODEs, OrdinaryDiffEq, LinearAlgebra, Random, StableRNGs, Boltz,
       ComponentArrays, ArrayInterface
 using Optimization, OptimizationOptimJL, OptimizationOptimisers, LineSearches,
-      ParameterSchedulers
+      ParameterSchedulers, LineSearches
 using OnlineStats, Printf, Statistics
 using JLD2
 
@@ -59,11 +59,11 @@ function constraints_jacobian(u, _)
 end
 
 function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
-    @info "setting up the TwoBodyProblem dataset"
+    @printf "setting up the TwoBodyProblem dataset\n"
 
     filepath = joinpath(@__DIR__, "../data", "two_body_problem_$(N)_$(T).jld2")
     if isfile(filepath)
-        @info "found stored data, loading it!"
+        @printf "found stored data, loading it!\n"
         target_points = load(filepath, "target_points")
         target_tsteps = load(filepath, "target_tsteps")
 
@@ -72,17 +72,17 @@ function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
         constraints_corrected = (u, t) -> constraints(u, t) .- init_g
         max_err = maximum(
             Base.Fix1(maximum, abs), constraints_corrected.(target_points, target_tsteps))
-        @info "max_err: $(max_err)"
+        @printf "max_err: %g\n" max_err
 
         if max_err > 1e-9
-            @warn "max_err: $(max_err) is too large, regenerating the data!"
+            @printf "max_err: %g is too large, regenerating the data!\n" max_err
             rm(filepath)
         else
             return target_points, target_tsteps
         end
     end
 
-    @info "dataset not found, generating it!"
+    @printf "dataset not found, generating it!\n"
 
     u0 = initial_conditions(StableRNG(1234), T, N)
     Δt = 0.1
@@ -91,7 +91,7 @@ function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
     period = maximum(@. 2π * (2 * abs(H))^(-3 / 2)) + Δt
     tspan = (0.0, period)
 
-    @info "tspan: $(tspan)"
+    @printf "tspan: (%g, %g)" tspan[1] tspan[2]
 
     init_g = constraints(u0, nothing)
     constraints_corrected = (u, t) -> constraints(u, t) .- init_g
@@ -101,25 +101,25 @@ function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
 
     prob = ODEProblem(two_body_problem, u0, tspan, nothing)
 
-    @info "solving the problem"
+    @printf "solving the problem\n"
 
     sol = solve(prob; callback, abstol=1e-12, reltol=1e-12, saveat=Δt, tstops=Δt)
 
-    @info "solving the problem completed!"
+    @printf "solving the problem completed!\n"
 
-    @info "cleaning up the solution"
+    @printf "cleaning up the solution\n"
 
     target_points, target_tsteps = ManifoldNeuralODEs.unique_points(sol; saveat=Δt)
     max_err = maximum(
         Base.Fix1(maximum, abs), constraints_corrected.(target_points, target_tsteps))
-    @info "max_err: $(max_err)"
+    @printf "max_err: %g\n" max_err
 
     max_err > 1e-9 && error("max_err: $(max_err) is too large...")
 
     mkpath(dirname(filepath))
     jldsave(filepath; target_points, target_tsteps)
 
-    @info "saved the data to $(filepath)!"
+    @printf "saved the data to %s!\n" filepath
 
     return target_points, target_tsteps
 end
@@ -128,12 +128,15 @@ function train_model(
         kind::Symbol;
         seed::Integer=1234,
         # Optimization
-        minibatch_optimizer=Optimisers.Adam(0.005f0),
+        minibatch_optimizer=Optimisers.Adam(0.001f0),
         minibatch_epochs=100,
         minibatch_scheduler=CosAnneal(
             minibatch_optimizer.eta, minibatch_optimizer.eta / 10, minibatch_epochs * 25
         ),
-        fullbactch_optimizer=LBFGS(), fullbatch_maxiters=250,
+        fullbactch_optimizer=BFGS(
+            ; linesearch=BackTracking()
+        ),
+        fullbatch_maxiters=250,
         # Dataloader options
         time_length_each::Integer=16, tjump::Integer=2,
         # Model options
@@ -141,10 +144,17 @@ function train_model(
         ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false),
         # Plotting/Visualization
         plot_to_file=!isdefined(Main, :VSCodeServer),
-        print_every=25
+        print_every=25, ckpt_every=100, max_checkpoints=5,
+        expt_dir=joinpath(@__DIR__, "..", "results")
 )
     rng = Random.default_rng()
     Random.seed!(rng, seed)
+
+    dir_name = "two_body_problem_seed-$(seed)_kind-$(kind)"
+    kind == :stabilized && (dir_name *= "_gamma-$(gamma)")
+    expt_dir = joinpath(expt_dir, dir_name)
+    mkpath(expt_dir)
+    @printf "Experiment directory: %s\n" expt_dir
 
     target_points, target_tsteps = generate_training_data()
     target_points = map(Broadcast.BroadcastFunction(Float32), target_points)
@@ -154,7 +164,7 @@ function train_model(
         target_points, target_tsteps, time_length_each, tjump)
     device_iterator = DeviceIterator(cpu_device(), zip(u0_data, ts_data, target_data))
 
-    base_model = Layers.MLP(4, (ntuple(Returns(hidden_dims), nhidden)..., 2), tanh)
+    base_model = Layers.MLP(4, (ntuple(Returns(hidden_dims), nhidden)..., 2), gelu)
     second_order_model = SecondOrderDynamics(base_model)
 
     if kind == :vanilla
@@ -193,7 +203,6 @@ function train_model(
     loss_initial = loss_function(ps, (target_points[1], target_tsteps, target_points))
 
     # TODO: Plotting in Callback
-    # TODO: Save Trained Model
 
     # Minibatch Training
     @printf "Starting Minibatch Training...\n"
@@ -201,7 +210,33 @@ function train_model(
     running_loss = OnlineStats.CircBuff(eltype(loss_initial), print_every; rev=true)
     lr_buff = OnlineStats.CircBuff(eltype(minibatch_scheduler(1)), print_every; rev=true)
     running_time = OnlineStats.CircBuff(Float64, print_every; rev=true)
+    running_nfe = OnlineStats.CircBuff(Float64, print_every; rev=true)
+
     cur_time = time()
+
+    all_ckpts = []
+    best_loss = loss_initial
+
+    checkpoint_callback = (opt_state, loss) -> begin
+        if mod1(opt_state.iter, ckpt_every) == 1
+            ps_ckpt = opt_state.u
+            st_ckpt = smodel.st
+
+            current_model_path = joinpath(expt_dir, "model_$(opt_state.iter).jld2")
+            @save current_model_path ps_ckpt st_ckpt
+
+            push!(all_ckpts, current_model_path)
+            while (length(all_ckpts) > max_checkpoints)
+                rm(popfirst!(all_ckpts); force=true)
+            end
+
+            if loss < best_loss
+                best_loss = loss
+                best_model_path = joinpath(expt_dir, "model_best.jld2")
+                @save best_model_path ps_ckpt st_ckpt
+            end
+        end
+    end
 
     simple_callback = (opt_state, loss) -> begin
         elapsed_time = time() - cur_time
@@ -217,7 +252,13 @@ function train_model(
         fit!(running_loss, loss)
         fit!(lr_buff, eta)
 
+        nfe = Float64(smodel.st.stats.val.nf)
+        fit!(running_nfe, nfe)
+
         if mod1(opt_state.iter, print_every) == 1
+            nfe_mean = get_sensible_estimator(mean, running_nfe)
+            nfe_std = get_sensible_estimator(std, running_nfe)
+
             loss_mean = get_sensible_estimator(mean, running_loss)
             loss_std = get_sensible_estimator(std, running_loss)
 
@@ -227,10 +268,13 @@ function train_model(
             time_mean = get_sensible_estimator(mean, running_time)
             time_std = get_sensible_estimator(std, running_time)
 
-            @printf "[Minibatch Training] [%6d]\tLoss: %.6f (%.6f ± %.6f)\tLR: %.6f \
-                     (%.6f ± %.6f)\tTime (s/iter): %.6f (%.6f ± \
-                     %.6f)\n" opt_state.iter loss loss_mean loss_std eta eta_mean eta_std elapsed_time time_mean time_std
+            @printf("[Minibatch Training] [%6d]\tLoss: %.6f (%.6f ± %.6f)\tLR: %.6f \
+                     (%.6f ± %.6f)\tNFE: %g (%g ± %g)\tTime (s/iter): %.6f (%.6f ± \
+                     %.6f)\n", opt_state.iter, loss, loss_mean, loss_std, eta, eta_mean,
+                eta_std, nfe, nfe_mean, nfe_std, elapsed_time, time_mean, time_std)
         end
+
+        checkpoint_callback(opt_state, get_sensible_estimator(mean, running_loss)) # XXX: Use validation loss here
 
         cur_time = time()
         return false
@@ -259,16 +303,26 @@ function train_model(
         fit!(running_time, elapsed_time)
         fit!(running_loss, loss)
 
+        nfe = Float64(smodel.st.stats.val.nf)
+        fit!(running_nfe, nfe)
+
         if mod1(opt_state.iter, print_every) == 1
+            nfe_mean = get_sensible_estimator(mean, running_nfe)
+            nfe_std = get_sensible_estimator(std, running_nfe)
+
             loss_mean = get_sensible_estimator(mean, running_loss)
             loss_std = get_sensible_estimator(std, running_loss)
 
             time_mean = get_sensible_estimator(mean, running_time)
             time_std = get_sensible_estimator(std, running_time)
 
-            @printf "[Fullbatch Training] [%6d]\tLoss: %.6f (%.6f ± %.6f)\tTime (s/iter): \
-                     %.6f (%.6f ± %.6f)\n" opt_state.iter loss loss_mean loss_std elapsed_time time_mean time_std
+            @printf("[Fullbatch Training] [%6d]\tLoss: %.6f (%.6f ± %.6f)\tNFE: %g (%g ± \
+                     %g)\tTime (s/iter): %.6f (%.6f ± %.6f)\n",
+                opt_state.iter, loss, loss_mean, loss_std, nfe,
+                nfe_mean, nfe_std, elapsed_time, time_mean, time_std)
         end
+
+        checkpoint_callback(opt_state, get_sensible_estimator(mean, running_loss)) # XXX: Use validation loss here
 
         cur_time = time()
         return false
