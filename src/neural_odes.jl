@@ -32,7 +32,9 @@ function (node::NeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
         node.solver; sensealg=TrackerAdjoint(), node.kwargs...)
 
     stₙ = (;
-        model=model.st, stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
+        model=model.st,
+        stats=AnyWrapper(get_sol_stats(sol)),
+        # stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
         st.multiple_shooting, st.training
     )
 
@@ -125,7 +127,9 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N
         sensealg=TrackerAdjoint(), node.kwargs...)
 
     stₙ = (;
-        model=model.st, stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
+        model=model.st,
+        stats=AnyWrapper(get_sol_stats(sol)),
+        # stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
         st.multiple_shooting, st.training
     )
 
@@ -170,7 +174,9 @@ function (node::ManifoldProjectedNeuralODE)(x::AbstractArray{T, N}, ps, st) wher
         sensealg=TrackerAdjoint(), node.kwargs...)
 
     stₙ = (;
-        model=model.st, stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
+        model=model.st,
+        stats=AnyWrapper(get_sol_stats(sol)),
+        # stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
         st.multiple_shooting, st.training
     )
 
