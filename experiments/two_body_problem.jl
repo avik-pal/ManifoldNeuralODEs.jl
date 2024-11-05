@@ -133,9 +133,7 @@ function train_model(
         minibatch_scheduler=CosAnneal(
             minibatch_optimizer.eta, minibatch_optimizer.eta / 10, minibatch_epochs * 25
         ),
-        fullbactch_optimizer=BFGS(
-            ; linesearch=BackTracking()
-        ),
+        fullbactch_optimizer=BFGS(),
         fullbatch_maxiters=250,
         # Dataloader options
         time_length_each::Integer=16, tjump::Integer=2,
@@ -268,9 +266,9 @@ function train_model(
             time_mean = get_sensible_estimator(mean, running_time)
             time_std = get_sensible_estimator(std, running_time)
 
-            @printf("[Minibatch Training] [%6d]\tLoss: %.6f (%.6f ± %.6f)\tLR: %.6f \
-                     (%.6f ± %.6f)\tNFE: %g (%g ± %g)\tTime (s/iter): %.6f (%.6f ± \
-                     %.6f)\n", opt_state.iter, loss, loss_mean, loss_std, eta, eta_mean,
+            @printf("[Minibatch Training] [%6d]\tLoss: %9f (%9f ± %9f)\tLR: %9f \
+                     (%9f ± %9f)\tNFE: %g (%g ± %g)\tTime (s/iter): %9f (%9f ± \
+                     %9f)\n", opt_state.iter, loss, loss_mean, loss_std, eta, eta_mean,
                 eta_std, nfe, nfe_mean, nfe_std, elapsed_time, time_mean, time_std)
         end
 
@@ -285,18 +283,19 @@ function train_model(
 
     res_minibatch = solve(
         opt_prob, minibatch_optimizer;
-        maxiters=minibatch_epochs, callback=simple_callback
+        epochs=minibatch_epochs,
+        callback=simple_callback
     )
 
     final_loss = loss_function(
         res_minibatch.u, (target_points[1], target_tsteps, target_points))
-    @printf "Minibatch Training Completed. Final Loss: %.6f\n" final_loss
+    @printf "Minibatch Training Completed. Final Loss: %9f\n" final_loss
 
     # Fullbatch Training
-    @printf "Starting Fullbatch Training...\n"
     running_loss = OnlineStats.CircBuff(eltype(loss_initial), print_every; rev=true)
     running_time = OnlineStats.CircBuff(Float64, print_every; rev=true)
     cur_time = time()
+    phase = "I"
 
     simple_callback = (opt_state, loss) -> begin
         elapsed_time = time() - cur_time
@@ -316,9 +315,9 @@ function train_model(
             time_mean = get_sensible_estimator(mean, running_time)
             time_std = get_sensible_estimator(std, running_time)
 
-            @printf("[Fullbatch Training] [%6d]\tLoss: %.6f (%.6f ± %.6f)\tNFE: %g (%g ± \
-                     %g)\tTime (s/iter): %.6f (%.6f ± %.6f)\n",
-                opt_state.iter, loss, loss_mean, loss_std, nfe,
+            @printf("[Fullbatch Training %s] [%6d]\tLoss: %9f (%9f ± %9f)\tNFE: %g (%g \
+                     ± %g)\tTime (s/iter): %9f (%9f ± %9f)\n",
+                phase, opt_state.iter, loss, loss_mean, loss_std, nfe,
                 nfe_mean, nfe_std, elapsed_time, time_mean, time_std)
         end
 
@@ -328,8 +327,24 @@ function train_model(
         return false
     end
 
+    # Fullbatch Training Phase I
+    @printf "Starting Fullbatch Training Phase I...\n"
     opt_prob = OptimizationProblem(
-        opt_func, res_minibatch.u, (target_points[1], target_tsteps, target_points))
+        opt_func, res_minibatch.u,
+        (target_points[1], target_tsteps, target_points)
+    )
+    res_fullbatch = solve(
+        opt_prob, minibatch_optimizer;
+        epochs=fullbatch_maxiters,
+        callback=simple_callback
+    )
+
+    # Fullbatch Training Phase II
+    @printf "Starting Fullbatch Training Phase II...\n"
+    phase = "II"
+
+    opt_prob = OptimizationProblem(
+        opt_func, res_fullbatch.u, (target_points[1], target_tsteps, target_points))
 
     res_fullbatch = solve(
         opt_prob, fullbactch_optimizer;
@@ -338,22 +353,22 @@ function train_model(
 
     final_loss = loss_function(
         res_fullbatch.u, (target_points[1], target_tsteps, target_points))
-    @printf "Training Completed. Final Loss: %.6f\n" final_loss
+    @printf "Training Completed. Final Loss: %9f\n" final_loss
 
     return res_fullbatch.u
 end
 
-train_model(
-    :vanilla;
-    seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
-)
+# train_model(
+#     :vanilla;
+#     seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
+# )
 
 train_model(
     :projected;
     seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
 )
 
-train_model(
-    :stabilized;
-    seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
-)
+# train_model(
+#     :stabilized;
+#     seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
+# )
