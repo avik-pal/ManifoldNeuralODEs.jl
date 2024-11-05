@@ -124,6 +124,7 @@ function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
     return target_points, target_tsteps
 end
 
+# XXX: Save to a csv file
 function train_model(
         kind::Symbol;
         seed::Integer=1234,
@@ -141,8 +142,7 @@ function train_model(
         nhidden::Integer=3, hidden_dims::Integer=64, solver=Tsit5(), gamma=1.0f0,
         ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false),
         # Plotting/Visualization
-        plot_to_file=!isdefined(Main, :VSCodeServer),
-        print_every=25, ckpt_every=100, max_checkpoints=5,
+        print_every=25, ckpt_every=100, max_checkpoints=5, plot_every=500,
         expt_dir=joinpath(@__DIR__, "..", "results")
 )
     rng = Random.default_rng()
@@ -200,8 +200,6 @@ function train_model(
 
     loss_initial = loss_function(ps, (target_points[1], target_tsteps, target_points))
 
-    # TODO: Plotting in Callback
-
     # Minibatch Training
     @printf "Starting Minibatch Training...\n"
 
@@ -233,6 +231,28 @@ function train_model(
                 best_model_path = joinpath(expt_dir, "model_best.jld2")
                 @save best_model_path ps_ckpt st_ckpt
             end
+        end
+    end
+
+    force_plot = false
+    plotting_callback = (opt_state, loss) -> begin
+        if mod1(opt_state.iter, plot_every) == 1 || force_plot
+            long_tsteps = Float32.(0.0:0.01:250.0)
+            pred_traj = first(model(
+                (target_points[1], long_tsteps), opt_state.u, Lux.testmode(st))
+            )
+            fig = plot_trajectory(
+                long_tsteps, pred_traj;
+                N=4, colorscheme=:seaborn_bright, constraints,
+                title="kind: $(kind), seed: $(seed), loss: $(loss), iter: $(opt_state.iter)",
+                train_end=last(target_tsteps),
+                training_data=(target_tsteps, target_points)
+            )
+
+            isdefined(Main, :VSCodeServer) && display(fig)
+
+            filename = joinpath(expt_dir, "plot_$(opt_state.iter).pdf")
+            save(filename, fig)
         end
     end
 
@@ -272,7 +292,8 @@ function train_model(
                 eta_std, nfe, nfe_mean, nfe_std, elapsed_time, time_mean, time_std)
         end
 
-        checkpoint_callback(opt_state, get_sensible_estimator(mean, running_loss)) # XXX: Use validation loss here
+        plotting_callback(opt_state, get_sensible_estimator(mean, running_loss))
+        checkpoint_callback(opt_state, get_sensible_estimator(mean, running_loss))
 
         cur_time = time()
         return false
@@ -321,7 +342,9 @@ function train_model(
                 nfe_mean, nfe_std, elapsed_time, time_mean, time_std)
         end
 
-        checkpoint_callback(opt_state, get_sensible_estimator(mean, running_loss)) # XXX: Use validation loss here
+        # XXX: Use validation loss here
+        plotting_callback(opt_state, get_sensible_estimator(mean, running_loss))
+        checkpoint_callback(opt_state, get_sensible_estimator(mean, running_loss))
 
         cur_time = time()
         return false
@@ -339,6 +362,12 @@ function train_model(
         callback=simple_callback
     )
 
+    loss_after_fullbatch1 = loss_function(
+        res_fullbatch.u, (target_points[1], target_tsteps, target_points))
+    force_plot = true
+    plotting_callback((u=res_fullbatch.u, iter=-1), loss_after_fullbatch1)
+    force_plot = false
+
     # Fullbatch Training Phase II
     @printf "Starting Fullbatch Training Phase II...\n"
     phase = "II"
@@ -355,20 +384,23 @@ function train_model(
         res_fullbatch.u, (target_points[1], target_tsteps, target_points))
     @printf "Training Completed. Final Loss: %9f\n" final_loss
 
+    force_plot = true
+    plotting_callback((u=res_fullbatch.u, iter=-1), final_loss)
+
     return res_fullbatch.u
 end
 
-# train_model(
-#     :vanilla;
-#     seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
-# )
+train_model(
+    :vanilla;
+    seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
+)
 
 train_model(
     :projected;
     seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
 )
 
-# train_model(
-#     :stabilized;
-#     seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
-# )
+train_model(
+    :stabilized;
+    seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
+)
