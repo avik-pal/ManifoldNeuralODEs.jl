@@ -91,7 +91,7 @@ function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
     period = maximum(@. 2π * (2 * abs(H))^(-3 / 2)) + Δt
     tspan = (0.0, period)
 
-    @printf "tspan: (%g, %g)" tspan[1] tspan[2]
+    @printf "tspan: (%g, %g)\n" tspan[1] tspan[2]
 
     init_g = constraints(u0, nothing)
     constraints_corrected = (u, t) -> constraints(u, t) .- init_g
@@ -125,6 +125,7 @@ function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
 end
 
 # XXX: Save to a csv file
+# XXX: Neural ODE with a soft constraint
 function train_model(
         kind::Symbol;
         seed::Integer=1234,
@@ -239,7 +240,9 @@ function train_model(
         if mod1(opt_state.iter, plot_every) == 1 || force_plot
             long_tsteps = Float32.(0.0:0.01:250.0)
             pred_traj = first(model(
-                (target_points[1], long_tsteps), opt_state.u, Lux.testmode(st))
+                (target_points[1], (first(long_tsteps), last(long_tsteps))),
+                opt_state.u,
+                Lux.testmode(st))
             )
             fig = plot_trajectory(
                 long_tsteps, pred_traj;
