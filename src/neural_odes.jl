@@ -28,8 +28,10 @@ function (node::NeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
          cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
 
     # Default to Discrete Sensitivities
-    sol = solve(ODEProblem(ODEFunction{false}(dudt), u₀, node.tspan, ps),
-        node.solver; sensealg=TrackerAdjoint(), node.kwargs...)
+    sol = solve(
+        ODEProblem(ODEFunction{false}(dudt), u₀, node.tspan, ps), node.solver;
+        sensealg=TrackerAdjoint(), node.kwargs...
+    )
 
     stₙ = (;
         model=model.st,
@@ -123,8 +125,11 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N
     odef = StabilizedODEFunction(
         ODEFunction{false}(dudt), constraints, node.γ; node.jacobian_ad,
         node.manifold_jacobian, node.augment_dim)
-    sol = solve(ODEProblem(odef, u₀, node.tspan, ps), node.solver;
-        sensealg=TrackerAdjoint(), node.kwargs...)
+
+    sol = solve(
+        ODEProblem(odef, u₀, node.tspan, ps), node.solver;
+        sensealg=TrackerAdjoint(), node.kwargs...
+    )
 
     stₙ = (;
         model=model.st,
@@ -170,8 +175,11 @@ function (node::ManifoldProjectedNeuralODE)(x::AbstractArray{T, N}, ps, st) wher
     constraints = @closure (u, t) -> node.g(u, t) .- init_g
 
     prob = ODEProblem(ODEFunction{false}(dudt), u₀, node.tspan, ps)
-    sol = solve(prob, node.solver; callback=node.callback_fn(constraints),
-        sensealg=TrackerAdjoint(), node.kwargs...)
+
+    sol = solve(
+        prob, node.solver; callback=node.callback_fn(constraints),
+        sensealg=TrackerAdjoint(), node.kwargs...
+    )
 
     stₙ = (;
         model=model.st,
