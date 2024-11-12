@@ -2,7 +2,8 @@ begin
     import Pkg
     Pkg.activate(@__DIR__)
     Pkg.instantiate()
-    push!(LOAD_PATH, joinpath(@__DIR__, ".."))
+    path = joinpath(@__DIR__, "..")
+    path ∈ LOAD_PATH || push!(LOAD_PATH, path)
     @info "Current Environment Stack:" LOAD_PATH
 end
 
@@ -10,8 +11,10 @@ using ManifoldNeuralODEs, OrdinaryDiffEq, LinearAlgebra, Random, StableRNGs, Bol
       ComponentArrays, ArrayInterface
 using Optimization, OptimizationOptimJL, OptimizationOptimisers, LineSearches,
       ParameterSchedulers, LineSearches
-using OnlineStats, Printf, Statistics
+using OnlineStats, Printf, Statistics, ProgressTables
 using JLD2
+
+using Comonicon: @main
 
 @isdefined(includet) ? includet("plotting.jl") : include("plotting.jl")
 @isdefined(includet) ? includet("common.jl") : include("common.jl")
@@ -124,11 +127,10 @@ function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
     return target_points, target_tsteps
 end
 
-# XXX: Save to a csv file
 # XXX: Neural ODE with a soft constraint
 function train_model(
         kind::Symbol;
-        seed::Integer=1234,
+        seed::Int=1234,
         # Optimization
         minibatch_optimizer=Optimisers.Adam(0.001f0),
         minibatch_epochs=100,
@@ -138,9 +140,9 @@ function train_model(
         fullbactch_optimizer=BFGS(),
         fullbatch_maxiters=250,
         # Dataloader options
-        time_length_each::Integer=16, tjump::Integer=2,
+        time_length_each::Int=16, tjump::Int=2,
         # Model options
-        nhidden::Integer=3, hidden_dims::Integer=64, solver=Tsit5(), gamma=1.0f0,
+        nhidden::Int=3, hidden_dims::Int=64, solver=Tsit5(), gamma=1.0f0,
         ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false),
         # Plotting/Visualization
         print_every=25, ckpt_every=100, max_checkpoints=5, plot_every=500,
@@ -155,6 +157,28 @@ function train_model(
     mkpath(expt_dir)
     @printf "Experiment directory: %s\n" expt_dir
 
+    progress_table = ProgressTableWithCSVLogging(;
+        log_dir=expt_dir,
+        header=[
+            "Mode", "Iteration", "Loss", "μ(Loss)", "σ(Loss)", "η", "μ(η)", "σ(η)",
+            "N.F.E.", "μ(N.F.E.)", "σ(N.F.E.)", "Time (s/iter)", "μ(Time)", "σ(Time)"
+        ],
+        widths=[30, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20],
+        format=[
+            "%s", "%8d", "%.9f", "%.9f", "%.9f", "%.9f", "%.9f",
+            "%.9f", "%4.5f", "%4.5f", "%4.5f", "%.9f", "%.9f", "%.9f"
+        ],
+        color=[
+            :normal, :normal, :blue, :blue, :blue, :normal, :normal,
+            :normal, :blue, :blue, :blue, :red, :red, :red
+        ],
+        border=true,
+        alignment=[
+            :left, :center, :center, :center, :center, :center, :center,
+            :center, :center, :center, :center, :center, :center, :center
+        ]
+    )
+
     target_points, target_tsteps = generate_training_data()
     target_points = map(Broadcast.BroadcastFunction(Float32), target_points)
     target_tsteps = Float32.(target_tsteps)
@@ -163,7 +187,12 @@ function train_model(
         target_points, target_tsteps, time_length_each, tjump)
     device_iterator = DeviceIterator(cpu_device(), zip(u0_data, ts_data, target_data))
 
-    base_model = Layers.MLP(4, (ntuple(Returns(hidden_dims), nhidden)..., 2), gelu)
+    base_model = Chain(
+        Dense(4 => hidden_dims, gelu; init_bias=zeros32),
+        [Dense(hidden_dims => hidden_dims, gelu; init_bias=zeros32)
+         for _ in 1:(nhidden - 1)]...,
+        Dense(hidden_dims => 2; init_bias=zeros32)
+    )
     second_order_model = SecondOrderDynamics(base_model)
 
     if kind == :vanilla
@@ -196,13 +225,16 @@ function train_model(
 
     function loss_function(θ, (u0s, ts, targets))
         pred = smodel((u0s, ts), θ)
-        return ManifoldNeuralODEs.compute_mse_loss(pred.u, targets)
+        return ManifoldNeuralODEs.compute_mse_loss(
+            pred.u, targets; extra_weight_on_last=10.0f0
+        )
     end
 
     loss_initial = loss_function(ps, (target_points[1], target_tsteps, target_points))
 
     # Minibatch Training
     @printf "Starting Minibatch Training...\n"
+    print_header(progress_table)
 
     running_loss = OnlineStats.CircBuff(eltype(loss_initial), print_every; rev=true)
     lr_buff = OnlineStats.CircBuff(eltype(minibatch_scheduler(1)), print_every; rev=true)
@@ -240,7 +272,7 @@ function train_model(
         if mod1(opt_state.iter, plot_every) == 1 || force_plot
             long_tsteps = Float32.(0.0:0.01:250.0)
             pred_traj = first(model(
-                (target_points[1], (first(long_tsteps), last(long_tsteps))),
+                (target_points[1], long_tsteps),
                 opt_state.u,
                 Lux.testmode(st))
             )
@@ -289,10 +321,13 @@ function train_model(
             time_mean = get_sensible_estimator(mean, running_time)
             time_std = get_sensible_estimator(std, running_time)
 
-            @printf("[Minibatch Training] [%6d]\tLoss: %9f (%9f ± %9f)\tLR: %9f \
-                     (%9f ± %9f)\tNFE: %g (%g ± %g)\tTime (s/iter): %9f (%9f ± \
-                     %9f)\n", opt_state.iter, loss, loss_mean, loss_std, eta, eta_mean,
-                eta_std, nfe, nfe_mean, nfe_std, elapsed_time, time_mean, time_std)
+            add_data_row(progress_table,
+                [
+                    "Minibatch Training", opt_state.iter, loss, loss_mean, loss_std, eta,
+                    eta_mean, eta_std, nfe, nfe_mean, nfe_std, elapsed_time, time_mean,
+                    time_std
+                ]
+            )
         end
 
         plotting_callback(opt_state, get_sensible_estimator(mean, running_loss))
@@ -310,6 +345,8 @@ function train_model(
         epochs=minibatch_epochs,
         callback=simple_callback
     )
+
+    terminate_run(progress_table)
 
     final_loss = loss_function(
         res_minibatch.u, (target_points[1], target_tsteps, target_points))
@@ -339,10 +376,13 @@ function train_model(
             time_mean = get_sensible_estimator(mean, running_time)
             time_std = get_sensible_estimator(std, running_time)
 
-            @printf("[Fullbatch Training %s] [%6d]\tLoss: %9f (%9f ± %9f)\tNFE: %g (%g \
-                     ± %g)\tTime (s/iter): %9f (%9f ± %9f)\n",
-                phase, opt_state.iter, loss, loss_mean, loss_std, nfe,
-                nfe_mean, nfe_std, elapsed_time, time_mean, time_std)
+            add_data_row(progress_table,
+                [
+                    "Fullbatch Training $(phase)", opt_state.iter, loss, loss_mean,
+                    loss_std, -1, -1, -1, nfe, nfe_mean, nfe_std,
+                    elapsed_time, time_mean, time_std
+                ]
+            )
         end
 
         # XXX: Use validation loss here
@@ -355,13 +395,15 @@ function train_model(
 
     # Fullbatch Training Phase I
     @printf "Starting Fullbatch Training Phase I...\n"
+    print_header(progress_table)
+
     opt_prob = OptimizationProblem(
         opt_func, res_minibatch.u,
         (target_points[1], target_tsteps, target_points)
     )
     res_fullbatch = solve(
         opt_prob, minibatch_optimizer;
-        epochs=fullbatch_maxiters,
+        epochs=fullbatch_maxiters * 10,
         callback=simple_callback
     )
 
@@ -371,9 +413,12 @@ function train_model(
     plotting_callback((u=res_fullbatch.u, iter=-1), loss_after_fullbatch1)
     force_plot = false
 
+    terminate_run(progress_table)
+
     # Fullbatch Training Phase II
     @printf "Starting Fullbatch Training Phase II...\n"
     phase = "II"
+    print_header(progress_table)
 
     opt_prob = OptimizationProblem(
         opt_func, res_fullbatch.u, (target_points[1], target_tsteps, target_points))
@@ -382,6 +427,7 @@ function train_model(
         opt_prob, fullbactch_optimizer;
         maxiters=fullbatch_maxiters, callback=simple_callback, allow_f_increases=true
     )
+    terminate_run(progress_table, true)
 
     final_loss = loss_function(
         res_fullbatch.u, (target_points[1], target_tsteps, target_points))
@@ -393,17 +439,11 @@ function train_model(
     return res_fullbatch.u
 end
 
-train_model(
-    :vanilla;
-    seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
+@main function main(
+        kind::String="projected";
+        seed::Int=1234,
+        minibatch_epochs::Int=100,
+        fullbatch_maxiters::Int=250
 )
-
-train_model(
-    :projected;
-    seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
-)
-
-train_model(
-    :stabilized;
-    seed=1234, minibatch_epochs=100, fullbatch_maxiters=250
-)
+    train_model(Symbol(kind); seed, minibatch_epochs, fullbatch_maxiters)
+end

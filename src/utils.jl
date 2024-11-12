@@ -165,11 +165,17 @@ function split_data_into_overlapping_batches(ode_data::Vector{<:AbstractArray},
     return X_data, t_data, target_data
 end
 
-function compute_mse_loss(pred_data::AbstractVector{<:AbstractArray},
-        target_data::AbstractVector{<:AbstractArray})
+function compute_mse_loss(
+        pred_data::AbstractVector{<:AbstractArray},
+        target_data::AbstractVector{<:AbstractArray};
+        extra_weight_on_last=false
+)
     loss = mapreduce(+, pred_data, view(target_data, 1:length(pred_data))) do ŷ, y
         ŷ = view(ŷ, axes(y)...)
         return MSELoss()(ŷ, y)
+    end
+    if !(extra_weight_on_last isa Bool) || extra_weight_on_last
+        loss += MSELoss()(last(pred_data), last(target_data)) * extra_weight_on_last
     end
     return loss / length(pred_data)
 end
