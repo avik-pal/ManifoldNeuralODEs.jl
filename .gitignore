@@ -3,3 +3,4 @@ Manifest.toml
 data/
 *.jld2
 results/
+slurm_logs/
