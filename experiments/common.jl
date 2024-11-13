@@ -29,6 +29,7 @@ end
 
 function add_data_row(progress_table::ProgressTableWithCSVLogging, row)
     next(progress_table.progress_table, row)
+    flush(stdout)
     push!(progress_table.dataframe, row)
 end
 

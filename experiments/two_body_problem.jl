@@ -146,12 +146,12 @@ function train_model(
         ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false),
         # Plotting/Visualization
         print_every=25, ckpt_every=100, max_checkpoints=5, plot_every=500,
-        expt_dir=joinpath(@__DIR__, "..", "results")
+        expt_dir=joinpath(@__DIR__, "..", "results", "two_body_problem")
 )
     rng = Random.default_rng()
     Random.seed!(rng, seed)
 
-    dir_name = "two_body_problem_seed-$(seed)_kind-$(kind)"
+    dir_name = "seed-$(seed)_kind-$(kind)"
     kind == :stabilized && (dir_name *= "_gamma-$(gamma)")
     expt_dir = joinpath(expt_dir, dir_name)
     mkpath(expt_dir)
@@ -196,7 +196,10 @@ function train_model(
     )
     second_order_model = SecondOrderDynamics(base_model)
 
-    if kind == :vanilla || kind == :soft_constraints
+    constraints_in_loss = startswith(string(kind), "soft_constraints")
+    kind = constraints_in_loss ? Symbol(string(kind)[18:end]) : kind
+
+    if kind == :vanilla
         node = NeuralODE(
             second_order_model, extrema(target_tsteps), solver; ode_solver_options...
         )
@@ -227,7 +230,7 @@ function train_model(
         init_g = constraints(pred.u[1], ts[1])
         return mapreduce(+, enumerate(pred.u)) do (i, u)
             sum(abs2, constraints(u, ts[i]) .- init_g)
-        end
+        end / length(pred.u)
     end
     function data_loss(pred, targets)
         return ManifoldNeuralODEs.compute_mse_loss(
@@ -235,7 +238,7 @@ function train_model(
         )
     end
 
-    loss_function = if kind === :soft_constraints
+    loss_function = if constraints_in_loss
         (θ, (u0s, ts, targets)) -> begin
             pred = smodel((u0s, ts), θ)
             return data_loss(pred, targets) + constraints_loss(pred, ts) * 0.01f0
