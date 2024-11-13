@@ -161,21 +161,22 @@ function train_model(
         log_dir=expt_dir,
         header=[
             "Mode", "Iteration", "Loss", "μ(Loss)", "σ(Loss)", "η", "μ(η)", "σ(η)",
-            "N.F.E.", "μ(N.F.E.)", "σ(N.F.E.)", "Time (s/iter)", "μ(Time)", "σ(Time)"
+            "N.F.E.", "μ(N.F.E.)", "σ(N.F.E.)", "Time (s/iter)", "μ(Time)", "σ(Time)",
+            "Constraints Loss"
         ],
-        widths=[30, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20],
+        widths=[30, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 25],
         format=[
             "%s", "%8d", "%.9f", "%.9f", "%.9f", "%.9f", "%.9f",
-            "%.9f", "%4.5f", "%4.5f", "%4.5f", "%.9f", "%.9f", "%.9f"
+            "%.9f", "%4.5f", "%4.5f", "%4.5f", "%.9f", "%.9f", "%.9f", "%.9f"
         ],
         color=[
             :normal, :normal, :blue, :blue, :blue, :normal, :normal,
-            :normal, :blue, :blue, :blue, :red, :red, :red
+            :normal, :blue, :blue, :blue, :red, :red, :red, :green
         ],
         border=true,
         alignment=[
             :left, :center, :center, :center, :center, :center, :center,
-            :center, :center, :center, :center, :center, :center, :center
+            :center, :center, :center, :center, :center, :center, :center, :center
         ]
     )
 
@@ -195,10 +196,9 @@ function train_model(
     )
     second_order_model = SecondOrderDynamics(base_model)
 
-    if kind == :vanilla
+    if kind == :vanilla || kind == :soft_constraints
         node = NeuralODE(
-            second_order_model, extrema(target_tsteps), solver;
-            ode_solver_options...
+            second_order_model, extrema(target_tsteps), solver; ode_solver_options...
         )
     elseif kind == :projected
         node = ManifoldProjectedNeuralODE(
@@ -223,11 +223,25 @@ function train_model(
 
     smodel = StatefulLuxLayer{true}(model, nothing, st)
 
-    function loss_function(θ, (u0s, ts, targets))
-        pred = smodel((u0s, ts), θ)
+    function constraints_loss(pred, ts)
+        init_g = constraints(pred.u[1], ts[1])
+        return mapreduce(+, enumerate(pred.u)) do (i, u)
+            sum(abs2, constraints(u, ts[i]) .- init_g)
+        end
+    end
+    function data_loss(pred, targets)
         return ManifoldNeuralODEs.compute_mse_loss(
             pred.u, targets; extra_weight_on_last=10.0f0
         )
+    end
+
+    loss_function = if kind === :soft_constraints
+        (θ, (u0s, ts, targets)) -> begin
+            pred = smodel((u0s, ts), θ)
+            return data_loss(pred, targets) + constraints_loss(pred, ts) * 0.01f0
+        end
+    else
+        (θ, (u0s, ts, targets)) -> data_loss(smodel((u0s, ts), θ), targets)
     end
 
     loss_initial = loss_function(ps, (target_points[1], target_tsteps, target_points))
@@ -321,11 +335,20 @@ function train_model(
             time_mean = get_sensible_estimator(mean, running_time)
             time_std = get_sensible_estimator(std, running_time)
 
+            long_tsteps = Float32.(0.0:0.01:250.0)
+            pred_traj = first(model(
+                (target_points[1], long_tsteps),
+                opt_state.u,
+                Lux.testmode(st))
+            )
+            cons_loss = constraints_loss(pred_traj(long_tsteps), long_tsteps)
+            cons_loss ≥ 1e4 && (cons_loss = Inf)
+
             add_data_row(progress_table,
                 [
                     "Minibatch Training", opt_state.iter, loss, loss_mean, loss_std, eta,
                     eta_mean, eta_std, nfe, nfe_mean, nfe_std, elapsed_time, time_mean,
-                    time_std
+                    time_std, cons_loss
                 ]
             )
         end
@@ -350,7 +373,7 @@ function train_model(
 
     final_loss = loss_function(
         res_minibatch.u, (target_points[1], target_tsteps, target_points))
-    @printf "Minibatch Training Completed. Final Loss: %9f\n" final_loss
+    @printf "Minibatch Training Completed. Final Loss: %.9f\n" final_loss
 
     # Fullbatch Training
     running_loss = OnlineStats.CircBuff(eltype(loss_initial), print_every; rev=true)
@@ -376,16 +399,24 @@ function train_model(
             time_mean = get_sensible_estimator(mean, running_time)
             time_std = get_sensible_estimator(std, running_time)
 
+            long_tsteps = Float32.(0.0:0.01:250.0)
+            pred_traj = first(model(
+                (target_points[1], long_tsteps),
+                opt_state.u,
+                Lux.testmode(st))
+            )
+            cons_loss = constraints_loss(pred_traj(long_tsteps), long_tsteps)
+            cons_loss ≥ 1e4 && (cons_loss = Inf)
+
             add_data_row(progress_table,
                 [
                     "Fullbatch Training $(phase)", opt_state.iter, loss, loss_mean,
                     loss_std, -1, -1, -1, nfe, nfe_mean, nfe_std,
-                    elapsed_time, time_mean, time_std
+                    elapsed_time, time_mean, time_std, cons_loss
                 ]
             )
         end
 
-        # XXX: Use validation loss here
         plotting_callback(opt_state, get_sensible_estimator(mean, running_loss))
         checkpoint_callback(opt_state, get_sensible_estimator(mean, running_loss))
 
@@ -431,7 +462,7 @@ function train_model(
 
     final_loss = loss_function(
         res_fullbatch.u, (target_points[1], target_tsteps, target_points))
-    @printf "Training Completed. Final Loss: %9f\n" final_loss
+    @printf "Training Completed. Final Loss: %.9f\n" final_loss
 
     force_plot = true
     plotting_callback((u=res_fullbatch.u, iter=-1), final_loss)
