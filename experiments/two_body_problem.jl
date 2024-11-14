@@ -11,7 +11,7 @@ using ManifoldNeuralODEs, OrdinaryDiffEq, LinearAlgebra, Random, StableRNGs, Bol
       ComponentArrays, ArrayInterface
 using Optimization, OptimizationOptimJL, OptimizationOptimisers, LineSearches,
       ParameterSchedulers, LineSearches
-using OnlineStats, Printf, Statistics, ProgressTables
+using OnlineStats, Printf, Statistics, ProgressTables, Setfield
 using JLD2
 
 using Comonicon: @main
@@ -66,22 +66,30 @@ function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
 
     filepath = joinpath(@__DIR__, "../data", "two_body_problem_$(N)_$(T).jld2")
     if isfile(filepath)
-        @printf "found stored data, loading it!\n"
-        target_points = load(filepath, "target_points")
-        target_tsteps = load(filepath, "target_tsteps")
+        try
+            @printf "found stored data, loading it!\n"
+            target_points = load(filepath, "target_points")
+            target_tsteps = load(filepath, "target_tsteps")
+            target_points_gt = load(filepath, "target_points_gt")
+            target_tsteps_gt = load(filepath, "target_tsteps_gt")
 
-        u0 = target_points[1]
-        init_g = constraints(u0, nothing)
-        constraints_corrected = (u, t) -> constraints(u, t) .- init_g
-        max_err = maximum(
-            Base.Fix1(maximum, abs), constraints_corrected.(target_points, target_tsteps))
-        @printf "max_err: %g\n" max_err
+            u0 = target_points[1]
+            init_g = constraints(u0, nothing)
+            constraints_corrected = (u, t) -> constraints(u, t) .- init_g
+            max_err = maximum(
+                Base.Fix1(maximum, abs), constraints_corrected.(
+                    target_points, target_tsteps))
+            @printf "max_err: %g\n" max_err
 
-        if max_err > 1e-9
-            @printf "max_err: %g is too large, regenerating the data!\n" max_err
+            if max_err > 1e-9
+                @printf "max_err: %g is too large, regenerating the data!\n" max_err
+                rm(filepath)
+            else
+                return target_points, target_tsteps, target_points_gt, target_tsteps_gt
+            end
+        catch err
+            @printf "error while loading data: %s\n\n" err
             rm(filepath)
-        else
-            return target_points, target_tsteps
         end
     end
 
@@ -119,31 +127,43 @@ function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
 
     max_err > 1e-9 && error("max_err: $(max_err) is too large...")
 
+    prob = ODEProblem(two_body_problem, u0, (0.0f0, 250.0f0), nothing)
+    long_term_sol = solve(prob, Rodas5(); callback, abstol=1e-12, reltol=1e-12, saveat=0.01)
+
+    @printf "solving the problem for ground truth (0.0, 250.0)\n"
+
+    target_points_gt, target_tsteps_gt = ManifoldNeuralODEs.unique_points(
+        long_term_sol; saveat=0.01
+    )
+    max_err = maximum(
+        Base.Fix1(maximum, abs), constraints_corrected.(target_points_gt, target_tsteps_gt)
+    )
+    @printf "max_err of constraints for ground truth (0.0, 250.0): %g\n" max_err
+
     mkpath(dirname(filepath))
-    jldsave(filepath; target_points, target_tsteps)
+    jldsave(filepath; target_points, target_tsteps, target_points_gt, target_tsteps_gt)
 
     @printf "saved the data to %s!\n" filepath
 
-    return target_points, target_tsteps
+    return target_points, target_tsteps, target_points_gt, target_tsteps_gt
 end
 
-# XXX: Neural ODE with a soft constraint
 function train_model(
         kind::Symbol;
         seed::Int=1234,
         # Optimization
         minibatch_optimizer=Optimisers.Adam(0.001f0),
         minibatch_epochs=100,
-        minibatch_scheduler=CosAnneal(
-            minibatch_optimizer.eta, minibatch_optimizer.eta / 10, minibatch_epochs * 25
-        ),
-        fullbactch_optimizer=BFGS(),
+        minibatch_scheduler=nothing,
+        fullbatch_optimizer=BFGS(; linesearch=BackTracking(; iterations=100)),
         fullbatch_maxiters=250,
         # Dataloader options
         time_length_each::Int=16, tjump::Int=2,
         # Model options
-        nhidden::Int=3, hidden_dims::Int=64, solver=Tsit5(), gamma=1.0f0,
-        ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false),
+        nhidden::Int=4, hidden_dims::Int=32, solver=Tsit5(), gamma=1.0f0,
+        ode_solver_options=(;
+            abstol=1e-5, reltol=1e-3, save_everystep=false, verbose=false
+        ),
         # Plotting/Visualization
         print_every=25, ckpt_every=100, max_checkpoints=5, plot_every=500,
         expt_dir=joinpath(@__DIR__, "..", "results", "two_body_problem")
@@ -162,25 +182,27 @@ function train_model(
         header=[
             "Mode", "Iteration", "Loss", "μ(Loss)", "σ(Loss)", "η", "μ(η)", "σ(η)",
             "N.F.E.", "μ(N.F.E.)", "σ(N.F.E.)", "Time (s/iter)", "μ(Time)", "σ(Time)",
-            "Constraints Loss"
+            "Data Loss", "Constraints Loss"
         ],
-        widths=[30, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 25],
+        widths=[30, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 25, 25],
         format=[
             "%s", "%8d", "%.9f", "%.9f", "%.9f", "%.9f", "%.9f",
-            "%.9f", "%4.5f", "%4.5f", "%4.5f", "%.9f", "%.9f", "%.9f", "%.9f"
+            "%.9f", "%4.5f", "%4.5f", "%4.5f", "%.9f", "%.9f", "%.9f",
+            "%.9f", "%.9f"
         ],
         color=[
             :normal, :normal, :blue, :blue, :blue, :normal, :normal,
-            :normal, :blue, :blue, :blue, :red, :red, :red, :green
+            :normal, :blue, :blue, :blue, :red, :red, :red, :green, :green
         ],
         border=true,
         alignment=[
             :left, :center, :center, :center, :center, :center, :center,
-            :center, :center, :center, :center, :center, :center, :center, :center
+            :center, :center, :center, :center, :center, :center, :center,
+            :center, :center
         ]
     )
 
-    target_points, target_tsteps = generate_training_data()
+    target_points, target_tsteps, target_points_gt, target_tsteps_gt = generate_training_data()
     target_points = map(Broadcast.BroadcastFunction(Float32), target_points)
     target_tsteps = Float32.(target_tsteps)
 
@@ -188,11 +210,13 @@ function train_model(
         target_points, target_tsteps, time_length_each, tjump)
     device_iterator = DeviceIterator(cpu_device(), zip(u0_data, ts_data, target_data))
 
+    common_dense_kwargs = (; init_bias=zeros32)
+
     base_model = Chain(
-        Dense(4 => hidden_dims, gelu; init_bias=zeros32),
-        [Dense(hidden_dims => hidden_dims, gelu; init_bias=zeros32)
+        Dense(4 => hidden_dims, tanh; common_dense_kwargs...),
+        [Dense(hidden_dims => hidden_dims, tanh; common_dense_kwargs...)
          for _ in 1:(nhidden - 1)]...,
-        Dense(hidden_dims => 2; init_bias=zeros32)
+        Dense(hidden_dims => 2; common_dense_kwargs...)
     )
     second_order_model = SecondOrderDynamics(base_model)
 
@@ -219,6 +243,9 @@ function train_model(
         error("Unknown kind of model: $(kind)")
     end
 
+    model_testing = ArbitraryTimeNeuralODE(node)
+
+    @set! node.kwargs = (node.kwargs..., maxiters=250)
     model = ArbitraryTimeNeuralODE(node)
 
     ps, st = Lux.setup(rng, model)
@@ -241,20 +268,23 @@ function train_model(
     loss_function = if constraints_in_loss
         (θ, (u0s, ts, targets)) -> begin
             pred = smodel((u0s, ts), θ)
-            return data_loss(pred, targets) + constraints_loss(pred, ts) * 0.01f0
+            return data_loss(pred, targets) + constraints_loss(pred, ts)
         end
     else
         (θ, (u0s, ts, targets)) -> data_loss(smodel((u0s, ts), θ), targets)
     end
 
     loss_initial = loss_function(ps, (target_points[1], target_tsteps, target_points))
+    @printf "Initial Loss: %.9f\n" loss_initial
+
+    long_tsteps = Float32.(0.0:0.01:250.0)
 
     # Minibatch Training
     @printf "Starting Minibatch Training...\n"
     print_header(progress_table)
 
     running_loss = OnlineStats.CircBuff(eltype(loss_initial), print_every; rev=true)
-    lr_buff = OnlineStats.CircBuff(eltype(minibatch_scheduler(1)), print_every; rev=true)
+    lr_buff = OnlineStats.CircBuff(eltype(loss_initial), print_every; rev=true)
     running_time = OnlineStats.CircBuff(Float64, print_every; rev=true)
     running_nfe = OnlineStats.CircBuff(Float64, print_every; rev=true)
 
@@ -287,8 +317,7 @@ function train_model(
     force_plot = false
     plotting_callback = (opt_state, loss) -> begin
         if mod1(opt_state.iter, plot_every) == 1 || force_plot
-            long_tsteps = Float32.(0.0:0.01:250.0)
-            pred_traj = first(model(
+            pred_traj = first(model_testing(
                 (target_points[1], long_tsteps),
                 opt_state.u,
                 Lux.testmode(st))
@@ -308,6 +337,20 @@ function train_model(
         end
     end
 
+    get_validation_losses = (opt_state,) -> begin
+        pred_traj = first(model_testing(
+            (target_points[1], long_tsteps),
+            opt_state.u,
+            Lux.testmode(st))
+        )
+        pred = pred_traj(long_tsteps)
+        closs = constraints_loss(pred, long_tsteps)
+        dloss = ManifoldNeuralODEs.compute_mse_loss(pred.u, target_points_gt)
+        dloss ≥ 1e4 && (dloss = Inf)
+        closs ≥ 1e4 && (closs = Inf)
+        return dloss, closs
+    end
+
     simple_callback = (opt_state, loss) -> begin
         elapsed_time = time() - cur_time
         fit!(running_time, elapsed_time)
@@ -320,7 +363,7 @@ function train_model(
         end
 
         fit!(running_loss, loss)
-        fit!(lr_buff, eta)
+        fit!(lr_buff, eltype(loss)(eta))
 
         nfe = Float64(smodel.st.stats.val.nf)
         fit!(running_nfe, nfe)
@@ -338,20 +381,14 @@ function train_model(
             time_mean = get_sensible_estimator(mean, running_time)
             time_std = get_sensible_estimator(std, running_time)
 
-            long_tsteps = Float32.(0.0:0.01:250.0)
-            pred_traj = first(model(
-                (target_points[1], long_tsteps),
-                opt_state.u,
-                Lux.testmode(st))
-            )
-            cons_loss = constraints_loss(pred_traj(long_tsteps), long_tsteps)
-            cons_loss ≥ 1e4 && (cons_loss = Inf)
+            dloss, closs = get_validation_losses(opt_state)
 
-            add_data_row(progress_table,
+            add_data_row(
+                progress_table,
                 [
                     "Minibatch Training", opt_state.iter, loss, loss_mean, loss_std, eta,
                     eta_mean, eta_std, nfe, nfe_mean, nfe_std, elapsed_time, time_mean,
-                    time_std, cons_loss
+                    time_std, dloss, closs
                 ]
             )
         end
@@ -365,6 +402,7 @@ function train_model(
 
     opt_func = OptimizationFunction(loss_function, AutoZygote())
     opt_prob = OptimizationProblem(opt_func, ps, device_iterator)
+    phase = "minibatch"
 
     res_minibatch = solve(
         opt_prob, minibatch_optimizer;
@@ -372,11 +410,15 @@ function train_model(
         callback=simple_callback
     )
 
+    final_loss = loss_function(
+        res_minibatch.u, (target_points[1], target_tsteps, target_points)
+    )
+    simple_callback((; u=res_minibatch.u, iter=-1), final_loss)
     terminate_run(progress_table)
 
-    final_loss = loss_function(
-        res_minibatch.u, (target_points[1], target_tsteps, target_points))
-    @printf "Minibatch Training Completed. Final Loss: %.9f\n" final_loss
+    dloss, closs = get_validation_losses((; u=res_minibatch.u, iter=-1))
+    @printf "Minibatch Training Completed. Final Loss: %.9f\tData Loss \
+             %.9f\tCons Loss %.9f\n" final_loss dloss closs
 
     # Fullbatch Training
     running_loss = OnlineStats.CircBuff(eltype(loss_initial), print_every; rev=true)
@@ -402,20 +444,14 @@ function train_model(
             time_mean = get_sensible_estimator(mean, running_time)
             time_std = get_sensible_estimator(std, running_time)
 
-            long_tsteps = Float32.(0.0:0.01:250.0)
-            pred_traj = first(model(
-                (target_points[1], long_tsteps),
-                opt_state.u,
-                Lux.testmode(st))
-            )
-            cons_loss = constraints_loss(pred_traj(long_tsteps), long_tsteps)
-            cons_loss ≥ 1e4 && (cons_loss = Inf)
+            dloss, closs = get_validation_losses(opt_state)
 
-            add_data_row(progress_table,
+            add_data_row(
+                progress_table,
                 [
                     "Fullbatch Training $(phase)", opt_state.iter, loss, loss_mean,
                     loss_std, -1, -1, -1, nfe, nfe_mean, nfe_std,
-                    elapsed_time, time_mean, time_std, cons_loss
+                    elapsed_time, time_mean, time_std, dloss, closs
                 ]
             )
         end
@@ -458,14 +494,20 @@ function train_model(
         opt_func, res_fullbatch.u, (target_points[1], target_tsteps, target_points))
 
     res_fullbatch = solve(
-        opt_prob, fullbactch_optimizer;
+        opt_prob, fullbatch_optimizer;
         maxiters=fullbatch_maxiters, callback=simple_callback, allow_f_increases=true
     )
-    terminate_run(progress_table, true)
 
     final_loss = loss_function(
-        res_fullbatch.u, (target_points[1], target_tsteps, target_points))
-    @printf "Training Completed. Final Loss: %.9f\n" final_loss
+        res_fullbatch.u, (target_points[1], target_tsteps, target_points)
+    )
+
+    simple_callback((; u=res_fullbatch.u, iter=-1), final_loss)
+    terminate_run(progress_table, true)
+
+    dloss, closs = get_validation_losses((; u=res_fullbatch.u, iter=-1))
+    @printf "Training Completed. Final Loss: %.9f\tData Loss \
+             %.9f\tCons Loss %.9f\n" final_loss dloss closs
 
     force_plot = true
     plotting_callback((u=res_fullbatch.u, iter=-1), final_loss)
