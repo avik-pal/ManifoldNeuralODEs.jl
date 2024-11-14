@@ -27,7 +27,6 @@ function (node::NeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
     u₀ = node.augment_dim === nothing ? x :
          cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
 
-    # Default to Discrete Sensitivities
     sol = solve(
         ODEProblem(ODEFunction{false}(dudt), u₀, node.tspan, ps), node.solver;
         sensealg=TrackerAdjoint(), node.kwargs...
@@ -124,7 +123,8 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N
 
     odef = StabilizedODEFunction(
         ODEFunction{false}(dudt), constraints, node.γ; node.jacobian_ad,
-        node.manifold_jacobian, node.augment_dim)
+        node.manifold_jacobian, node.augment_dim
+    )
 
     sol = solve(
         ODEProblem(odef, u₀, node.tspan, ps), node.solver;
