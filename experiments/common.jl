@@ -13,9 +13,9 @@ struct ProgressTableWithCSVLogging
 end
 
 function ProgressTableWithCSVLogging(;
-    header,
-    log_dir::String,
-    kwargs...
+        header,
+        log_dir::String,
+        kwargs...
 )
     progress_table = ProgressTable(; header, kwargs...)
     csv_file = joinpath(log_dir, "results.csv")

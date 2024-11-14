@@ -154,18 +154,20 @@ function train_model(
         # Optimization
         minibatch_optimizer=Optimisers.Adam(0.001f0),
         minibatch_epochs=100,
-        minibatch_scheduler=nothing,
-        fullbatch_optimizer=BFGS(; linesearch=BackTracking(; iterations=100)),
+        minibatch_scheduler=CosAnneal(
+            minibatch_optimizer.eta, minibatch_optimizer.eta / 10, minibatch_epochs * 25
+        ),
+        fullbatch_optimizer=BFGS(; linesearch=HagerZhang(; linesearchmax=50)),
         fullbatch_maxiters=250,
         # Dataloader options
         time_length_each::Int=16, tjump::Int=2,
         # Model options
-        nhidden::Int=4, hidden_dims::Int=32, solver=Tsit5(), gamma=1.0f0,
+        nhidden::Int=3, hidden_dims::Int=64, solver=Tsit5(), gamma=1.0f0,
         ode_solver_options=(;
             abstol=1e-5, reltol=1e-3, save_everystep=false, verbose=false
         ),
         # Plotting/Visualization
-        print_every=25, ckpt_every=100, max_checkpoints=5, plot_every=500,
+        print_every=100, ckpt_every=100, max_checkpoints=5, plot_every=500,
         expt_dir=joinpath(@__DIR__, "..", "results", "two_body_problem")
 )
     rng = Random.default_rng()
@@ -210,13 +212,10 @@ function train_model(
         target_points, target_tsteps, time_length_each, tjump)
     device_iterator = DeviceIterator(cpu_device(), zip(u0_data, ts_data, target_data))
 
-    common_dense_kwargs = (; init_bias=zeros32)
-
     base_model = Chain(
-        Dense(4 => hidden_dims, tanh; common_dense_kwargs...),
-        [Dense(hidden_dims => hidden_dims, tanh; common_dense_kwargs...)
-         for _ in 1:(nhidden - 1)]...,
-        Dense(hidden_dims => 2; common_dense_kwargs...)
+        Dense(4 => hidden_dims, gelu),
+        [Dense(hidden_dims => hidden_dims, gelu) for _ in 1:(nhidden - 1)]...,
+        Dense(hidden_dims => 2)
     )
     second_order_model = SecondOrderDynamics(base_model)
 
@@ -316,7 +315,7 @@ function train_model(
 
     force_plot = false
     plotting_callback = (opt_state, loss) -> begin
-        if mod1(opt_state.iter, plot_every) == 1 || force_plot
+        if (mod1(opt_state.iter, plot_every) == 1 && opt_state.iter > 100) || force_plot
             pred_traj = first(model_testing(
                 (target_points[1], long_tsteps),
                 opt_state.u,
@@ -355,7 +354,7 @@ function train_model(
         elapsed_time = time() - cur_time
         fit!(running_time, elapsed_time)
 
-        if minibatch_scheduler !== nothing
+        if minibatch_scheduler !== nothing && hasfield(typeof(opt_state), :original)
             eta = minibatch_scheduler(opt_state.iter)
             Optimisers.adjust!(opt_state.original, eta)
         else
@@ -381,7 +380,7 @@ function train_model(
             time_mean = get_sensible_estimator(mean, running_time)
             time_std = get_sensible_estimator(std, running_time)
 
-            dloss, closs = get_validation_losses(opt_state)
+            dloss, closs = opt_state.iter > 1000 ? get_validation_losses(opt_state) : (Inf, Inf)
 
             add_data_row(
                 progress_table,
@@ -493,10 +492,24 @@ function train_model(
     opt_prob = OptimizationProblem(
         opt_func, res_fullbatch.u, (target_points[1], target_tsteps, target_points))
 
-    res_fullbatch = solve(
-        opt_prob, fullbatch_optimizer;
-        maxiters=fullbatch_maxiters, callback=simple_callback, allow_f_increases=true
-    )
+    try
+        res_fullbatch = solve(
+            opt_prob, fullbatch_optimizer;
+            maxiters=fullbatch_maxiters, callback=simple_callback, allow_f_increases=true
+        )
+    catch err
+        @error "got an error: " err
+        @printf "trying again...\n"
+        try
+            res_fullbatch = solve(
+                opt_prob, fullbatch_optimizer;
+                maxiters=fullbatch_maxiters, callback=simple_callback,
+                allow_f_increases=true
+            )
+        catch err
+            @error "got an error again: " err
+        end
+    end
 
     final_loss = loss_function(
         res_fullbatch.u, (target_points[1], target_tsteps, target_points)
