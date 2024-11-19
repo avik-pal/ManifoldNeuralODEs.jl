@@ -9,8 +9,8 @@ end
 
 using ManifoldNeuralODEs, OrdinaryDiffEq, LinearAlgebra, Random, StableRNGs, Boltz,
       ComponentArrays, ArrayInterface
-using Optimization, OptimizationOptimJL, OptimizationOptimisers, LineSearches,
-      ParameterSchedulers, LineSearches
+using Optimization, OptimizationOptimJL, OptimizationOptimisers, OptimizationNLopt,
+      LineSearches, ParameterSchedulers, LineSearches
 using OnlineStats, Printf, Statistics, ProgressTables, Setfield
 using JLD2
 
@@ -148,6 +148,13 @@ function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
     return target_points, target_tsteps, target_points_gt, target_tsteps_gt
 end
 
+to_carray(ps::ComponentArray, ::Type, axes) = ps
+to_carray(ps::AbstractArray{T}, ::Type{T}, axes) where {T} = ComponentArray(ps)
+function to_carray(ps::AbstractArray, ::Type{T}, axes) where {T}
+    ps_ca = ComponentArray(ps, axes)
+    return T.(ps_ca)
+end
+
 function train_model(
         kind::Symbol;
         seed::Int=1234,
@@ -157,7 +164,8 @@ function train_model(
         minibatch_scheduler=CosAnneal(
             minibatch_optimizer.eta, minibatch_optimizer.eta / 10, minibatch_epochs * 25
         ),
-        fullbatch_optimizer=BFGS(; linesearch=HagerZhang(; linesearchmax=50)),
+        fullbatch_optimizer=NLopt.LD_LBFGS(),
+        # fullbatch_optimizer=BFGS(; linesearch=LineSearches.StrongWolfe()),
         fullbatch_maxiters=250,
         # Dataloader options
         time_length_each::Int=16, tjump::Int=2,
@@ -230,7 +238,7 @@ function train_model(
         node = ManifoldProjectedNeuralODE(
             second_order_model, constraints, extrema(target_tsteps), solver;
             manifold_jacobian=constraints_jacobian, jacobian_ad=AutoForwardDiff(),
-            ode_solver_options...
+            projection_kwargs=(; abstol=1e-4), ode_solver_options...
         )
     elseif kind == :stabilized
         node = StabilizedNeuralODE(
@@ -249,6 +257,8 @@ function train_model(
 
     ps, st = Lux.setup(rng, model)
     ps = ComponentArray(ps)
+    ps_axes = ComponentArrays.getaxes(ps)
+    psT = eltype(ps)
 
     smodel = StatefulLuxLayer{true}(model, nothing, st)
 
@@ -266,11 +276,15 @@ function train_model(
 
     loss_function = if constraints_in_loss
         (θ, (u0s, ts, targets)) -> begin
+            θ = to_carray(θ, psT, ps_axes)
             pred = smodel((u0s, ts), θ)
             return data_loss(pred, targets) + constraints_loss(pred, ts)
         end
     else
-        (θ, (u0s, ts, targets)) -> data_loss(smodel((u0s, ts), θ), targets)
+        (θ, (u0s, ts, targets)) -> begin
+        θ = to_carray(θ, psT, ps_axes)
+            return data_loss(smodel((u0s, ts), θ), targets)
+        end
     end
 
     loss_initial = loss_function(ps, (target_points[1], target_tsteps, target_points))
@@ -316,9 +330,10 @@ function train_model(
     force_plot = false
     plotting_callback = (opt_state, loss) -> begin
         if (mod1(opt_state.iter, plot_every) == 1 && opt_state.iter > 100) || force_plot
+            θ = to_carray(opt_state.u, psT, ps_axes)
             pred_traj = first(model_testing(
                 (target_points[1], long_tsteps),
-                opt_state.u,
+                θ,
                 Lux.testmode(st))
             )
             fig = plot_trajectory(
@@ -337,9 +352,10 @@ function train_model(
     end
 
     get_validation_losses = (opt_state,) -> begin
+        θ = to_carray(opt_state.u, psT, ps_axes)
         pred_traj = first(model_testing(
             (target_points[1], long_tsteps),
-            opt_state.u,
+            θ,
             Lux.testmode(st))
         )
         pred = pred_traj(long_tsteps)
@@ -380,7 +396,8 @@ function train_model(
             time_mean = get_sensible_estimator(mean, running_time)
             time_std = get_sensible_estimator(std, running_time)
 
-            dloss, closs = opt_state.iter > 1000 ? get_validation_losses(opt_state) : (Inf, Inf)
+            dloss, closs = opt_state.iter > 1000 ? get_validation_losses(opt_state) :
+                           (Inf, Inf)
 
             add_data_row(
                 progress_table,
@@ -405,7 +422,8 @@ function train_model(
 
     res_minibatch = solve(
         opt_prob, minibatch_optimizer;
-        epochs=minibatch_epochs,
+        # epochs=minibatch_epochs,
+        epochs=1,
         callback=simple_callback
     )
 
@@ -424,6 +442,8 @@ function train_model(
     running_time = OnlineStats.CircBuff(Float64, print_every; rev=true)
     cur_time = time()
     phase = "I"
+
+    # TODO: store the final results in the CSV file as well
 
     simple_callback = (opt_state, loss) -> begin
         elapsed_time = time() - cur_time
@@ -472,7 +492,8 @@ function train_model(
     )
     res_fullbatch = solve(
         opt_prob, minibatch_optimizer;
-        epochs=fullbatch_maxiters * 10,
+        # epochs=fullbatch_maxiters * 10,
+        epochs=1,
         callback=simple_callback
     )
 
@@ -492,24 +513,23 @@ function train_model(
     opt_prob = OptimizationProblem(
         opt_func, res_fullbatch.u, (target_points[1], target_tsteps, target_points))
 
-    try
-        res_fullbatch = solve(
-            opt_prob, fullbatch_optimizer;
-            maxiters=fullbatch_maxiters, callback=simple_callback, allow_f_increases=true
-        )
-    catch err
-        @error "got an error: " err
-        @printf "trying again...\n"
-        try
-            res_fullbatch = solve(
-                opt_prob, fullbatch_optimizer;
-                maxiters=fullbatch_maxiters, callback=simple_callback,
-                allow_f_increases=true
-            )
-        catch err
-            @error "got an error again: " err
-        end
-    end
+    # try
+    res_fullbatch = solve(
+        opt_prob, fullbatch_optimizer;
+        maxiters=fullbatch_maxiters, callback=simple_callback            # allow_f_increases=true
+    )
+    # catch err
+    #     @error "got an error: " err
+    #     @printf "trying again...\n"
+    #     try
+    #         res_fullbatch = solve(
+    #             opt_prob, fullbatch_optimizer;
+    #             maxiters=fullbatch_maxiters, callback=simple_callback                # allow_f_increases=true
+    #         )
+    #     catch err
+    #         @error "got an error again: " err
+    #     end
+    # end
 
     final_loss = loss_function(
         res_fullbatch.u, (target_points[1], target_tsteps, target_points)
@@ -525,7 +545,8 @@ function train_model(
     force_plot = true
     plotting_callback((u=res_fullbatch.u, iter=-1), final_loss)
 
-    return res_fullbatch.u
+    θ = to_carray(res_fullbatch.u, psT, ps_axes)
+    return θ
 end
 
 @main function main(
