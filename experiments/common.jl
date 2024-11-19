@@ -1,4 +1,4 @@
-using OnlineStats, ProgressTables, CSV, DataFrames, Printf
+using OnlineStats, ProgressTables, CSV, DataFrames, Printf, ComponentArrays
 
 function get_sensible_estimator(f::F, os) where {F}
     val = f(OnlineStats.value(os))
