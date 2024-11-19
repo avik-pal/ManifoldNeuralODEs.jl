@@ -722,7 +722,7 @@ function train_model(
 end
 
 @main function main(
-    kind::String="stabilized";
+    kind::String="projection";
     seed::Int=1234,
     minibatch_epochs::Int=100,
     fullbatch_maxiters::Int=250,
