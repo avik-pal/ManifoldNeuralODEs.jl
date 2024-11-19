@@ -17,12 +17,12 @@ CRC.@non_differentiable fill_like(::Any...)
 CRC.@non_differentiable zeros_like(::Any...)
 CRC.@non_differentiable ones_like(::Any...)
 
-@concrete struct ArrayWithTime{T, N} <: AbstractArray{T, N}
+@concrete struct ArrayWithTime{T,N} <: AbstractArray{T,N}
     array <: AbstractArray
     time <: Real
 end
 
-ArrayWithTime(x::AbstractArray{T, N}, time) where {T, N} = ArrayWithTime{T, N}(x, time)
+ArrayWithTime(x::AbstractArray{T,N}, time) where {T,N} = ArrayWithTime{T,N}(x, time)
 
 Functors.@functor ArrayWithTime
 
@@ -35,18 +35,18 @@ end
     val::Any = nothing
 end
 
-function split_augmented_state(x::AbstractArray{T, N}, dim::Int) where {T, N}
+function split_augmented_state(x::AbstractArray{T,N}, dim::Int) where {T,N}
     D = size(x, N - 1) - dim
     x₁ = x[ntuple(Returns(Colon()), N - 2)..., 1:D, :]
-    x₂ = x[ntuple(Returns(Colon()), N - 2)..., (D + 1):size(x, N - 1), :]
+    x₂ = x[ntuple(Returns(Colon()), N - 2)..., (D+1):size(x, N - 1), :]
     return x₁, x₂
 end
 
 default_abstol(::Type{T}) where {T} = real(oneunit(T)) * (eps(real(one(T))))^(4 // 5)
 
 @concrete struct NeuralODESolution
-    u
-    t
+    u::Any
+    t::Any
     retcode::ReturnCode.T
 end
 
@@ -63,7 +63,7 @@ function Base.summary(sol::NeuralODESolution)
             $(size(first(sol.u))) and $(length(sol.u)) time-steps"
 end
 
-function Base.convert(::Type{T}, sol::NeuralODESolution) where {T <: AbstractArray}
+function Base.convert(::Type{T}, sol::NeuralODESolution) where {T<:AbstractArray}
     return convert(T, stack(sol.u; dims=ndims(first(sol.u))))
 end
 
@@ -100,12 +100,12 @@ function unique_points(u_initial, t_initial, tspan; saveat=nothing, kwargs...)
     for (i, tᵢ) in enumerate(reverse(t))
         idx = searchsortedlast(view(t_initial, 1:idx_search_end), tᵢ)
         if idx != 0 && t_initial[idx] ≈ tᵢ
-            res[end - i + 1] = u_initial[idx]
-            idxs[end - i + 1] = idx
+            res[end-i+1] = u_initial[idx]
+            idxs[end-i+1] = idx
             idx_search_end = idx
-        elseif idx + 1 ≤ length(t_initial) && t_initial[idx + 1] ≈ tᵢ
-            res[end - i + 1] = u_initial[idx + 1]
-            idxs[end - i + 1] = idx + 1
+        elseif idx + 1 ≤ length(t_initial) && t_initial[idx+1] ≈ tᵢ
+            res[end-i+1] = u_initial[idx+1]
+            idxs[end-i+1] = idx + 1
             idx_search_end = idx + 1
         end
     end
@@ -134,8 +134,10 @@ function CRC.rrule(::typeof(unique_points), sol::ODESolution; kwargs...)
                 ∂t_initial[idx] = Δt[i]
             end
         end
-        return (NoTangent(),
-            SciMLBase.build_solution(sol.prob, sol.alg, ∂t_initial, ∂u_initial))
+        return (
+            NoTangent(),
+            SciMLBase.build_solution(sol.prob, sol.alg, ∂t_initial, ∂u_initial),
+        )
     end
     return (res, t), ∇unique_points
 end
@@ -146,29 +148,33 @@ function merge_stats(stats1, stats2)
     return merge(stats1, stats2)
 end
 
-function split_data_into_overlapping_batches(ode_data::Vector{<:AbstractArray},
-        time_data::Vector{<:Number}, time_length_each::Integer, tjump::Integer)
+function split_data_into_overlapping_batches(
+    ode_data::Vector{<:AbstractArray},
+    time_data::Vector{<:Number},
+    time_length_each::Integer,
+    tjump::Integer,
+)
     # XXX: should we do a stochastic split here?
-    X_data, t_data, target_data = (eltype(ode_data)[], typeof(time_data)[],
-        typeof(ode_data)[])
-    for start_idx in 1:tjump:(length(time_data) - time_length_each)
+    X_data, t_data, target_data =
+        (eltype(ode_data)[], typeof(time_data)[], typeof(ode_data)[])
+    for start_idx = 1:tjump:(length(time_data)-time_length_each)
         push!(X_data, ode_data[start_idx])
-        push!(t_data, time_data[start_idx:(start_idx + time_length_each - 1)])
-        push!(target_data, ode_data[start_idx:(start_idx + time_length_each - 1)])
+        push!(t_data, time_data[start_idx:(start_idx+time_length_each-1)])
+        push!(target_data, ode_data[start_idx:(start_idx+time_length_each-1)])
     end
     if !isequal(last(last(t_data)), last(time_data))
         idx = length(time_data) - time_length_each + 1
         push!(X_data, ode_data[idx])
-        push!(t_data, time_data[idx:(idx + time_length_each - 1)])
-        push!(target_data, ode_data[idx:(idx + time_length_each - 1)])
+        push!(t_data, time_data[idx:(idx+time_length_each-1)])
+        push!(target_data, ode_data[idx:(idx+time_length_each-1)])
     end
     return X_data, t_data, target_data
 end
 
 function compute_mse_loss(
-        pred_data::AbstractVector{<:AbstractArray},
-        target_data::AbstractVector{<:AbstractArray};
-        extra_weight_on_last=false
+    pred_data::AbstractVector{<:AbstractArray},
+    target_data::AbstractVector{<:AbstractArray};
+    extra_weight_on_last=false,
 )
     loss = mapreduce(+, pred_data, view(target_data, 1:length(pred_data))) do ŷ, y
         ŷ = view(ŷ, axes(y)...)
@@ -194,12 +200,12 @@ using LinearAlgebra: LinearAlgebra
 
 @inline cat1(x, y) = vcat(x, y)
 @inline cat2(x, y) = hcat(x, y)
-for i in 3:10
+for i = 3:10
     fname = Symbol("cat", i)
     @eval @inline $(fname)(x, y) = cat(x, y; dims=$(Val(i)))
 end
 
-@generated function map(f::F, X::AbstractArray{T, N}) where {F, T, N}
+@generated function map(f::F, X::AbstractArray{T,N}) where {F,T,N}
     cat_fn = Symbol("cat", N)
     return quote
         Xᵢ, Xᵣ = Iterators.peel(batchview(X))
@@ -209,19 +215,19 @@ end
     end
 end
 
-batchview(x::AbstractArray{T, N}) where {T, N} = LuxOps.eachslice(x, Val(N))
+batchview(x::AbstractArray{T,N}) where {T,N} = LuxOps.eachslice(x, Val(N))
 
-pinv(x::AbstractArray{T, 3}) where {T} = map(LinearAlgebra.pinv, x)
+pinv(x::AbstractArray{T,3}) where {T} = map(LinearAlgebra.pinv, x)
 
-inv(x::AbstractArray{T, 3}) where {T} = map(LinearAlgebra.inv, x)
+inv(x::AbstractArray{T,3}) where {T} = map(LinearAlgebra.inv, x)
 
 reshape(x::AbstractArray, dims...) = Base.reshape(x, dims..., size(x, ndims(x)))
 
 vec(x::AbstractArray) = reshape(x, :)
 
-adjoint(x::AbstractArray{T, 3}) where {T} = NNlib.BatchedAdjoint(x)
+adjoint(x::AbstractArray{T,3}) where {T} = NNlib.BatchedAdjoint(x)
 
-transpose(x::AbstractArray{T, 3}) where {T} = NNlib.BatchedTranspose(x)
+transpose(x::AbstractArray{T,3}) where {T} = NNlib.BatchedTranspose(x)
 
 struct GenericBatchedFactorization{T}
     fact::Vector{T}
@@ -234,12 +240,12 @@ function Base.size(f::GenericBatchedFactorization, i)
 end
 
 for op in (:cholesky!, :lu!, :qr!)
-    @eval function $(op)(x::AbstractArray{T, 3}) where {T}
+    @eval function $(op)(x::AbstractArray{T,3}) where {T}
         return GenericBatchedFactorization(Base.map(LinearAlgebra.$(op), batchview(x)))
     end
 end
 
-function factorize(x::AbstractArray{T, 3}) where {T}
+function factorize(x::AbstractArray{T,3}) where {T}
     return GenericBatchedFactorization(Base.map(LinearAlgebra.factorize, batchview(x)))
 end
 

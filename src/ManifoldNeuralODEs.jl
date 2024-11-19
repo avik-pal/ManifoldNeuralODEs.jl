@@ -30,19 +30,22 @@ include("stochastic_lbfgs.jl")
 # !!!Hack warning!!!
 const LuxLibTrackerExt = Base.get_extension(LuxLib, :LuxLibTrackerExt)
 
-function LuxLibTrackerExt.tracker_data(t::Tracker.TrackedArray{
+function LuxLibTrackerExt.tracker_data(
+    t::Tracker.TrackedArray{
         <:Any,
         <:Any,
         <:Union{
             <:SciMLBase.NonlinearSolution,
-            Base.ReshapedArray{<:Any, <:Any, <:SciMLBase.NonlinearSolution}
-        }})
+            Base.ReshapedArray{<:Any,<:Any,<:SciMLBase.NonlinearSolution},
+        },
+    },
+)
     u = Tracker.data(t)
     u isa SciMLBase.NonlinearSolution && return u.u
     return reshape(ancestor(u).u, size(u))
 end
 
-function CRC.rrule(::Type{NNlib.BatchedAdjoint}, x::AbstractArray{T, 3}) where {T}
+function CRC.rrule(::Type{NNlib.BatchedAdjoint}, x::AbstractArray{T,3}) where {T}
     ∇BatchedAdjoint(Δx) = NoTangent(), parent(Δx)
     return NNlib.BatchedAdjoint(x), ∇BatchedAdjoint
 end

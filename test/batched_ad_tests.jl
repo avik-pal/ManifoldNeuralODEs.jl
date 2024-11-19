@@ -8,7 +8,7 @@
     function approx_jac(u, p)
         N, B = size(u)
         J_b = similar(u, promote_type(eltype(u), eltype(p)), N, N, B)
-        for i in 1:B
+        for i = 1:B
             J_b[:, :, i] .= ForwardDiff.jacobian(Base.Fix2(f, p), u[:, i])
         end
         return J_b
@@ -26,7 +26,7 @@
 
     ∂p_zyg = only(Zygote.gradient(test_function, p))
 
-    @test ∂p_zyg≈∂p_fd atol=1e-3 rtol=1e-3
+    @test ∂p_zyg ≈ ∂p_fd atol = 1e-3 rtol = 1e-3
 end
 
 @testitem "Batched Nonlinear Solve: Batched Newton Raphson" begin
@@ -48,5 +48,5 @@ end
 
     ∂p_zyg = only(Zygote.gradient(test_function, p))
 
-    @test ∂p_zyg≈∂p_fd atol=1e-3 rtol=1e-3
+    @test ∂p_zyg ≈ ∂p_fd atol = 1e-3 rtol = 1e-3
 end

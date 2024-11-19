@@ -12,11 +12,11 @@
     TEST_SETUP = [(TrackerAdjoint(), constraints_jac), (TrackerAdjoint(), nothing)]
 
     # Setup some mock data for multiple_shooting
-    target = [rand(Float32, 2, 32) for _ in 1:32]
+    target = [rand(Float32, 2, 32) for _ = 1:32]
     tsteps = range(0.0f0, 1.0f0, 32)
 end
 
-@testitem "Neural ODE" setup=[NeuralODETestDynamics] begin
+@testitem "Neural ODE" setup = [NeuralODETestDynamics] begin
     using ComponentArrays, ManifoldNeuralODEs, StableRNGs, ForwardDiff, Zygote
 
     model = Chain(Dense(2 => 32, tanh), Dense(32 => 2))
@@ -43,8 +43,8 @@ end
             return sum(abs2, ŷ.u[end])
         end
 
-        @test ∂x≈∂x_fd atol=1e-3 rtol=1e-3
-        @test ∂ps≈∂ps_fd atol=1e-3 rtol=1e-3
+        @test ∂x ≈ ∂x_fd atol = 1e-3 rtol = 1e-3
+        @test ∂ps ≈ ∂ps_fd atol = 1e-3 rtol = 1e-3
 
         @testset "Multiple Shooting" begin
             loss, sol, _, _ = multiple_shooting(node, ps, st, target, tsteps)
@@ -59,7 +59,7 @@ end
     end
 end
 
-@testitem "Augmented Neural ODE" setup=[NeuralODETestDynamics] begin
+@testitem "Augmented Neural ODE" setup = [NeuralODETestDynamics] begin
     using ComponentArrays, ManifoldNeuralODEs, StableRNGs, ForwardDiff, Zygote
 
     model = Chain(Dense(4 => 32, tanh), Dense(32 => 4))
@@ -86,8 +86,8 @@ end
             return sum(abs2, ŷ.u[end])
         end
 
-        @test ∂x≈∂x_fd atol=1e-3 rtol=1e-3
-        @test ∂ps≈∂ps_fd atol=1e-3 rtol=1e-3
+        @test ∂x ≈ ∂x_fd atol = 1e-3 rtol = 1e-3
+        @test ∂ps ≈ ∂ps_fd atol = 1e-3 rtol = 1e-3
 
         @testset "Multiple Shooting" begin
             loss, sol, _, _ = multiple_shooting(node, ps, st, target, tsteps)
@@ -102,14 +102,21 @@ end
     end
 end
 
-@testitem "Stabilized Neural ODE" setup=[NeuralODETestDynamics] begin
+@testitem "Stabilized Neural ODE" setup = [NeuralODETestDynamics] begin
     using ComponentArrays, ManifoldNeuralODEs, StableRNGs, Zygote, Statistics
 
     model = Chain(Dense(2 => 32, tanh), Dense(32 => 2))
 
     @testset for (sensealg, manifold_jacobian) in TEST_SETUP
-        node = StabilizedNeuralODE(model, constraints, 1.0f0, (0.0f0, 1.0f0),
-            Tsit5(); sensealg, manifold_jacobian)
+        node = StabilizedNeuralODE(
+            model,
+            constraints,
+            1.0f0,
+            (0.0f0, 1.0f0),
+            Tsit5();
+            sensealg,
+            manifold_jacobian,
+        )
 
         ps, st = Lux.setup(StableRNG(0), node)
         ps = ComponentArray(ps)
@@ -142,14 +149,21 @@ end
     end
 end
 
-@testitem "Augmented Stabilized Neural ODE" setup=[NeuralODETestDynamics] begin
+@testitem "Augmented Stabilized Neural ODE" setup = [NeuralODETestDynamics] begin
     using ComponentArrays, ManifoldNeuralODEs, StableRNGs, Zygote, Statistics
 
     model = Chain(Dense(4 => 32, tanh), Dense(32 => 4))
 
     @testset for (sensealg, manifold_jacobian) in TEST_SETUP
-        node = StabilizedNeuralODE(model, constraints, 1.0f0, (0.0f0, 1.0f0);
-            sensealg, manifold_jacobian, augment_dim=(2,))
+        node = StabilizedNeuralODE(
+            model,
+            constraints,
+            1.0f0,
+            (0.0f0, 1.0f0);
+            sensealg,
+            manifold_jacobian,
+            augment_dim=(2,),
+        )
 
         ps, st = Lux.setup(StableRNG(0), node)
         ps = ComponentArray(ps)
@@ -183,14 +197,19 @@ end
     end
 end
 
-@testitem "Manifold Projected Neural ODE" setup=[NeuralODETestDynamics] begin
+@testitem "Manifold Projected Neural ODE" setup = [NeuralODETestDynamics] begin
     using ComponentArrays, ManifoldNeuralODEs, StableRNGs, Zygote, Statistics
 
     model = Chain(Dense(2 => 32, tanh), Dense(32 => 2))
 
     @testset for (sensealg, manifold_jacobian) in TEST_SETUP
         node = ManifoldProjectedNeuralODE(
-            model, constraints, (0.0f0, 1.0f0); sensealg, manifold_jacobian)
+            model,
+            constraints,
+            (0.0f0, 1.0f0);
+            sensealg,
+            manifold_jacobian,
+        )
 
         ps, st = Lux.setup(StableRNG(0), node)
         ps = ComponentArray(ps)
@@ -223,14 +242,20 @@ end
     end
 end
 
-@testitem "Augmented Manifold Projected Neural ODE" setup=[NeuralODETestDynamics] begin
+@testitem "Augmented Manifold Projected Neural ODE" setup = [NeuralODETestDynamics] begin
     using ComponentArrays, ManifoldNeuralODEs, StableRNGs, Zygote, Statistics
 
     model = Chain(Dense(4 => 32, tanh), Dense(32 => 4))
 
     @testset for (sensealg, manifold_jacobian) in TEST_SETUP
         node = ManifoldProjectedNeuralODE(
-            model, constraints, (0.0f0, 1.0f0); sensealg, manifold_jacobian, augment_dim=(2,))
+            model,
+            constraints,
+            (0.0f0, 1.0f0);
+            sensealg,
+            manifold_jacobian,
+            augment_dim=(2,),
+        )
 
         ps, st = Lux.setup(StableRNG(0), node)
         ps = ComponentArray(ps)

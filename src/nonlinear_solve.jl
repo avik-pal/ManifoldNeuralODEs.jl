@@ -1,15 +1,30 @@
 abstract type AbstractBatchedNonlinearAlgorithm <: AbstractSimpleNonlinearSolveAlgorithm end
 
-const BatchedNonlinearSolution{T, N, uType, R, P, O, uType2, S, Tr} = SciMLBase.NonlinearSolution{
-    T, N, uType, R, P, <:AbstractBatchedNonlinearAlgorithm, O, uType2, S, Tr}
+const BatchedNonlinearSolution{T,N,uType,R,P,O,uType2,S,Tr} = SciMLBase.NonlinearSolution{
+    T,
+    N,
+    uType,
+    R,
+    P,
+    <:AbstractBatchedNonlinearAlgorithm,
+    O,
+    uType2,
+    S,
+    Tr,
+}
 
 @concrete struct SingleFactorizeBatchedNewtonRaphson <: AbstractBatchedNonlinearAlgorithm
-    approximate_jacobian
+    approximate_jacobian::Any
 end
 
-function SciMLBase.__solve(prob::ImmutableNonlinearProblem,
-        alg::SingleFactorizeBatchedNewtonRaphson, args...;
-        abstol=default_abstol(eltype(prob.u0)), maxiters=100, kwargs...)
+function SciMLBase.__solve(
+    prob::ImmutableNonlinearProblem,
+    alg::SingleFactorizeBatchedNewtonRaphson,
+    args...;
+    abstol=default_abstol(eltype(prob.u0)),
+    maxiters=100,
+    kwargs...,
+)
     @assert !SciMLBase.isinplace(prob) "`SingleFactorizeBatchedNewtonRaphson` does not \
                                         support inplace problems."
     λ = copy(prob.u0)
@@ -22,7 +37,7 @@ function SciMLBase.__solve(prob::ImmutableNonlinearProblem,
     fλ = f(λ)
 
     iters = 0
-    for _ in 1:maxiters
+    for _ = 1:maxiters
         iters += 1
         if maximum(abs, fλ) < abstol
             internal_solve_failed = false
@@ -37,16 +52,27 @@ function SciMLBase.__solve(prob::ImmutableNonlinearProblem,
 
     retcode = internal_solve_failed ? ReturnCode.ConvergenceFailure : ReturnCode.Success
     return SciMLBase.build_solution(
-        prob, alg, λ, fλ; retcode, stats=SciMLBase.NLStats(iters, 1, 1, 1, iters))
+        prob,
+        alg,
+        λ,
+        fλ;
+        retcode,
+        stats=SciMLBase.NLStats(iters, 1, 1, 1, iters),
+    )
 end
 
 @kwdef @concrete struct BatchedNewtonRaphson <: AbstractBatchedNonlinearAlgorithm
     jacobian_ad = AutoForwardDiff()
 end
 
-function SciMLBase.__solve(prob::ImmutableNonlinearProblem,
-        alg::BatchedNewtonRaphson, args...; abstol=default_abstol(eltype(prob.u0)),
-        maxiters=100, kwargs...)
+function SciMLBase.__solve(
+    prob::ImmutableNonlinearProblem,
+    alg::BatchedNewtonRaphson,
+    args...;
+    abstol=default_abstol(eltype(prob.u0)),
+    maxiters=100,
+    kwargs...,
+)
     @assert !SciMLBase.isinplace(prob) "`BatchedNewtonRaphson` does not support inplace \
                                         problems."
 
@@ -57,7 +83,7 @@ function SciMLBase.__solve(prob::ImmutableNonlinearProblem,
     fλ = f(λ)
 
     iters = 0
-    for _ in 1:maxiters
+    for _ = 1:maxiters
         iters += 1
         if maximum(abs, fλ) < abstol
             internal_solve_failed = false
@@ -75,23 +101,34 @@ function SciMLBase.__solve(prob::ImmutableNonlinearProblem,
 
     retcode = internal_solve_failed ? ReturnCode.ConvergenceFailure : ReturnCode.Success
     return SciMLBase.build_solution(
-        prob, alg, λ, fλ; retcode,
-        stats=SciMLBase.NLStats(iters, iters - 1, iters - 1, iters - 1, iters))
+        prob,
+        alg,
+        λ,
+        fλ;
+        retcode,
+        stats=SciMLBase.NLStats(iters, iters - 1, iters - 1, iters - 1, iters),
+    )
 end
 
 # Define custom AD for batched solvers
 function SciMLSensitivity.SteadyStateAdjointProblem(
-        sol::BatchedNonlinearSolution, sensealg::SciMLSensitivity.SteadyStateAdjoint, alg,
-        dgdu::DG1=nothing, dgdp::DG2=nothing, g::G=nothing; kwargs...) where {DG1, DG2, G}
+    sol::BatchedNonlinearSolution,
+    sensealg::SciMLSensitivity.SteadyStateAdjoint,
+    alg,
+    dgdu::DG1=nothing,
+    dgdp::DG2=nothing,
+    g::G=nothing;
+    kwargs...,
+) where {DG1,DG2,G}
     @assert sol.prob isa ImmutableNonlinearProblem
     (; f, p, u0) = sol.prob
     f = SciMLBase.ODEFunction(f)
 
     @assert !SciMLBase.isinplace(sol.prob) "Adjoint for Batched Problems does not support \
                                             inplace problems."
-    @assert ndims(u0)==2 "u0 must be a matrix."
-    @assert dgdu!==nothing "`dgdu` must be specified. Automatic differentiation is not \
-                            currently implemented for this part."
+    @assert ndims(u0) == 2 "u0 must be a matrix."
+    @assert dgdu !== nothing "`dgdu` must be specified. Automatic differentiation is not \
+                              currently implemented for this part."
     @assert sensealg.autojacvec isa ZygoteVJP
 
     dgdu === nothing &&
@@ -99,15 +136,21 @@ function SciMLSensitivity.SteadyStateAdjointProblem(
         g === nothing &&
         error("Either `dgdu`, `dgdp`, or `g` must be specified.")
 
-    needs_jac = ifelse(SciMLBase.has_adjoint(f),
+    needs_jac = ifelse(
+        SciMLBase.has_adjoint(f),
         false,
-        ifelse(sensealg.linsolve === nothing, size(u0, 1) ≤ 50,
-            SciMLSensitivity.__needs_concrete_A(sensealg.linsolve)))
+        ifelse(
+            sensealg.linsolve === nothing,
+            size(u0, 1) ≤ 50,
+            SciMLSensitivity.__needs_concrete_A(sensealg.linsolve),
+        ),
+    )
 
-    p === SciMLBase.NullParameters() &&
-        error("Your model does not have parameters, and thus it is impossible to calculate \
-               the derivative of the solution with respect to the parameters. Your model \
-               must have parameters to use parameter sensitivity calculations!")
+    p === SciMLBase.NullParameters() && error(
+        "Your model does not have parameters, and thus it is impossible to calculate \
+         the derivative of the solution with respect to the parameters. Your model \
+         must have parameters to use parameter sensitivity calculations!",
+    )
 
     y = sol.u
 
@@ -137,10 +180,12 @@ function SciMLSensitivity.SteadyStateAdjointProblem(
         error("iterative nonlinear solver not implemented yet")
     else
         λ = BatchedOps.ldiv!!(
-            BatchedOps.lu!(BatchedOps.adjoint(J)), reshape(dgdu_val, size(u0)))
+            BatchedOps.lu!(BatchedOps.adjoint(J)),
+            reshape(dgdu_val, size(u0)),
+        )
     end
 
-    _, pb_f = Zygote.pullback(@closure(p->vec(f(y, p, nothing))), p)
+    _, pb_f = Zygote.pullback(@closure(p -> vec(f(y, p, nothing))), p)
     ∂p = only(pb_f(λ))
 
     ∂p === nothing &&

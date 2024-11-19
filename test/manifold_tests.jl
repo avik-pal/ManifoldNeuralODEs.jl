@@ -4,23 +4,18 @@
     function initial_conditions(rng::AbstractRNG, ::Type{T}, N::Int) where {T}
         e = (1 // 2) .* (rand(rng, T, N) ./ 5) # eccentricity drawn from [0.5, 0.7]
         return stack(
-            (1 .- e, zeros(T, N), zeros(T, N), sqrt.((1 .+ e) ./ (1 .- e))); dims=1)
+            (1 .- e, zeros(T, N), zeros(T, N), sqrt.((1 .+ e) ./ (1 .- e)));
+            dims=1,
+        )
     end
 
     function dynamics(u, _, __)
         q1, q2, p1, p2 = eachrow(u)
         denom = (q1 .^ 2 .+ q2 .^ 2) .^ (3 // 2)
-        return stack(
-            (
-                p1,
-                p2,
-                -q1 ./ denom,
-                -q2 ./ denom
-            );
-            dims=1)
+        return stack((p1, p2, -q1 ./ denom, -q2 ./ denom); dims=1)
     end
 
-    function hamiltonian(u::AbstractArray{T, 2}) where {T}
+    function hamiltonian(u::AbstractArray{T,2}) where {T}
         q1, q2, p1, p2 = eachrow(u)
         return @. T(1 // 2) * (p1^2 + p2^2) + T(1) / sqrt(q1^2 + q2^2)
     end
@@ -53,47 +48,74 @@ end
 
 # Here we are exclusively testing our solver's ability to handle the constraints
 # and the manifold jacobian. We are not using the neural ode machinery here.
-@testitem "Two Body Problem: SimpleManifoldProjection" setup=[TwoBodyProblemSnippet] begin
+@testitem "Two Body Problem: SimpleManifoldProjection" setup = [TwoBodyProblemSnippet] begin
     using OrdinaryDiffEq
 
     (u₀, H, Δt, tspan, constraints_corrected) = problem_setup()
 
     @testset "$(manifold_jacobian)" for manifold_jacobian in (nothing, constraints_jacobian)
         prob = ODEProblem(dynamics, u₀, tspan, nothing)
-        sol = solve(prob, Vern9(); abstol=1e-9, reltol=1e-9,
-            callback=SimpleManifoldProjection(constraints_corrected; save=false,
-                manifold_jacobian), saveat=Δt)
+        sol = solve(
+            prob,
+            Vern9();
+            abstol=1e-9,
+            reltol=1e-9,
+            callback=SimpleManifoldProjection(
+                constraints_corrected;
+                save=false,
+                manifold_jacobian,
+            ),
+            saveat=Δt,
+        )
 
         @test maximum(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t)) < 1e-9
     end
 end
 
-@testitem "Two Body Problem: ManifoldProjection" setup=[TwoBodyProblemSnippet] begin
+@testitem "Two Body Problem: ManifoldProjection" setup = [TwoBodyProblemSnippet] begin
     using OrdinaryDiffEq
 
     (u₀, H, Δt, tspan, constraints_corrected) = problem_setup()
 
     @testset "$(manifold_jacobian)" for manifold_jacobian in (nothing, constraints_jacobian)
         prob = ODEProblem(dynamics, u₀, tspan, nothing)
-        sol = solve(prob, Vern9(); abstol=1e-9, reltol=1e-9,
-            callback=ManifoldProjection(constraints_corrected; save=false,
-                manifold_jacobian), saveat=Δt)
-
-        @test maximum(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t)) < 1e-9
-    end
-end
-
-@testitem "Two Body Problem: ManifoldProjection (Robust)" setup=[TwoBodyProblemSnippet] begin
-    using OrdinaryDiffEq
-
-    (u₀, H, Δt, tspan, constraints_corrected) = problem_setup()
-
-    @testset "$(manifold_jacobian)" for manifold_jacobian in (nothing, constraints_jacobian)
-        prob = ODEProblem(dynamics, u₀, tspan, nothing)
-        sol = solve(prob, Vern9(); abstol=1e-9, reltol=1e-9,
+        sol = solve(
+            prob,
+            Vern9();
+            abstol=1e-9,
+            reltol=1e-9,
             callback=ManifoldProjection(
-                constraints_corrected; save=false, single_factorize=false,
-                manifold_jacobian), saveat=Δt)
+                constraints_corrected;
+                save=false,
+                manifold_jacobian,
+            ),
+            saveat=Δt,
+        )
+
+        @test maximum(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t)) < 1e-9
+    end
+end
+
+@testitem "Two Body Problem: ManifoldProjection (Robust)" setup = [TwoBodyProblemSnippet] begin
+    using OrdinaryDiffEq
+
+    (u₀, H, Δt, tspan, constraints_corrected) = problem_setup()
+
+    @testset "$(manifold_jacobian)" for manifold_jacobian in (nothing, constraints_jacobian)
+        prob = ODEProblem(dynamics, u₀, tspan, nothing)
+        sol = solve(
+            prob,
+            Vern9();
+            abstol=1e-9,
+            reltol=1e-9,
+            callback=ManifoldProjection(
+                constraints_corrected;
+                save=false,
+                single_factorize=false,
+                manifold_jacobian,
+            ),
+            saveat=Δt,
+        )
 
         @test maximum(Base.Fix1(maximum, abs), constraints_corrected.(sol.u, sol.t)) < 1e-9
     end

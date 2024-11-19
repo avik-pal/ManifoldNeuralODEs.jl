@@ -1,9 +1,16 @@
 using CairoMakie
 
 @views function plot_trajectory(
-        tsteps, pred_traj;
-        N=1, colorscheme=:seaborn_bright, constraints=nothing, title="",
-        true_trajectory=nothing, legend=false, train_end=nothing, training_data=nothing
+    tsteps,
+    pred_traj;
+    N=1,
+    colorscheme=:seaborn_bright,
+    constraints=nothing,
+    title="",
+    true_trajectory=nothing,
+    legend=false,
+    train_end=nothing,
+    training_data=nothing,
 )
     colors = CairoMakie.cgrad(colorscheme, N)
 
@@ -21,8 +28,8 @@ using CairoMakie
     fig = Figure(;
         size=(
             512 * (1 + plot_true_trajectory + plot_predictions),
-            512 * (1 + plot_constraints)
-        )
+            512 * (1 + plot_constraints),
+        ),
     )
 
     ax_1 = CairoMakie.Axis(fig[1, 1]; ylabel=L"u(t)", xlabel=L"t")
@@ -31,9 +38,7 @@ using CairoMakie
     if training_tsteps !== nothing
         train_end === nothing && (train_end = last(training_tsteps))
         idx = searchsortedfirst(tsteps, train_end)
-        ax_2 = CairoMakie.Axis(
-            fig[1, 2]; ylabel=L"u(t)", xlabel=L"t", yaxisposition=:right
-        )
+        ax_2 = CairoMakie.Axis(fig[1, 2]; ylabel=L"u(t)", xlabel=L"t", yaxisposition=:right)
     end
 
     pred_traj = Array(pred_traj(tsteps))
@@ -43,14 +48,30 @@ using CairoMakie
 
     prob_dims = training_data === nothing ? size(pred_traj, 1) : size(training_data, 1)
 
-    for i in 1:min(N, size(pred_traj, 2)), j in 1:prob_dims
+    for i = 1:min(N, size(pred_traj, 2)), j = 1:prob_dims
         l = CairoMakie.lines!(
-            ax_1, tsteps, pred_traj[j, i, :]; color=colors[i], linewidth=1)
+            ax_1,
+            tsteps,
+            pred_traj[j, i, :];
+            color=colors[i],
+            linewidth=1,
+        )
         if training_data !== nothing
             CairoMakie.lines!(
-                ax_2, tsteps[1:idx], pred_traj[j, i, 1:idx]; color=colors[i], linewidth=1)
-            CairoMakie.scatter!(ax_2, training_tsteps, training_data[j, i, :];
-                color=colors[i], markersize=8, strokewidth=1)
+                ax_2,
+                tsteps[1:idx],
+                pred_traj[j, i, 1:idx];
+                color=colors[i],
+                linewidth=1,
+            )
+            CairoMakie.scatter!(
+                ax_2,
+                training_tsteps,
+                training_data[j, i, :];
+                color=colors[i],
+                markersize=8,
+                strokewidth=1,
+            )
         end
         if j == 1
             push!(line_list, l)
@@ -67,11 +88,13 @@ using CairoMakie
     if true_trajectory !== nothing
         ax_1.title = "Predicted Trajectory"
         ax_3 = CairoMakie.Axis(
-            fig[1, 2 + (training_tsteps !== nothing)];
-            ylabel=L"u(t)", xlabel=L"t", title="True Trajectory"
+            fig[1, 2+(training_tsteps!==nothing)];
+            ylabel=L"u(t)",
+            xlabel=L"t",
+            title="True Trajectory",
         )
         true_trajectory = Array(true_trajectory(tsteps))
-        for i in 1:min(N, size(true_trajectory, 2)), j in 1:size(true_trajectory, 1)
+        for i = 1:min(N, size(true_trajectory, 2)), j = 1:size(true_trajectory, 1)
             CairoMakie.lines!(ax_3, tsteps, true_trajectory[j, i, :]; color=colors[i])
         end
     end
@@ -105,7 +128,13 @@ using CairoMakie
             vi = [x[i] for x in vars]
             CairoMakie.lines!(ax_4, tsteps, mi; color=colors[i], linewidth=2)
             CairoMakie.lines!(
-                ax_4, tsteps, mmi; color=colors[i], linestyle=:dash, linewidth=2)
+                ax_4,
+                tsteps,
+                mmi;
+                color=colors[i],
+                linestyle=:dash,
+                linewidth=2,
+            )
             CairoMakie.band!(ax_4, tsteps, mi .- vi, mi .+ vi; color=colors[i])
         end
 
@@ -122,7 +151,10 @@ using CairoMakie
             ax_2.xticksvisible = false
 
             ax_5 = CairoMakie.Axis(
-                fig[2, 2]; xlabel=L"t", ylabel=L"\mathcal{M}(u(t), t)", yaxisposition=:right
+                fig[2, 2];
+                xlabel=L"t",
+                ylabel=L"\mathcal{M}(u(t), t)",
+                yaxisposition=:right,
             )
 
             for i in eachindex(means[1])
@@ -131,7 +163,13 @@ using CairoMakie
                 vi = [x[i] for x in vars[1:idx]]
                 CairoMakie.lines!(ax_5, tsteps[1:idx], mi; color=colors[i], linewidth=2)
                 CairoMakie.lines!(
-                    ax_5, tsteps[1:idx], mmi; color=colors[i], linestyle=:dash, linewidth=2)
+                    ax_5,
+                    tsteps[1:idx],
+                    mmi;
+                    color=colors[i],
+                    linestyle=:dash,
+                    linewidth=2,
+                )
                 CairoMakie.band!(ax_5, tsteps[1:idx], mi .- vi, mi .+ vi; color=colors[i])
             end
 

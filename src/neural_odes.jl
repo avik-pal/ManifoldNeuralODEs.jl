@@ -3,40 +3,46 @@ abstract type AbstractNeuralODE <: LuxCore.AbstractLuxWrapperLayer{:model} end
 function LuxCore.initialstates(rng::AbstractRNG, l::AbstractNeuralODE)
     return (;
         model=LuxCore.initialstates(rng, l.model),
-        stats=AnyWrapper(), multiple_shooting=false, training=Val(true)
+        stats=AnyWrapper(),
+        multiple_shooting=false,
+        training=Val(true),
     )
 end
 
 # A basic neural ODE
 @concrete struct NeuralODE <: AbstractNeuralODE
-    augment_dim
-    model
-    tspan
-    solver
-    kwargs
+    augment_dim::Any
+    model::Any
+    tspan::Any
+    solver::Any
+    kwargs::Any
 end
 
 function NeuralODE(model, tspan, solver=Tsit5(); augment_dim=nothing, kwargs...)
     return NeuralODE(augment_dim, model, tspan, solver, kwargs)
 end
 
-function (node::NeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
+function (node::NeuralODE)(x::AbstractArray{T,N}, ps, st) where {T,N}
     model = StatefulLuxLayer{true}(node.model, nothing, st.model)
     dudt = @closure (u, p, t) -> model(ArrayWithTime(u, t), p).array
 
-    u₀ = node.augment_dim === nothing ? x :
-         cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
+    u₀ =
+        node.augment_dim === nothing ? x :
+        cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
 
     sol = solve(
-        ODEProblem(ODEFunction{false}(dudt), u₀, node.tspan, ps), node.solver;
-        sensealg=TrackerAdjoint(), node.kwargs...
+        ODEProblem(ODEFunction{false}(dudt), u₀, node.tspan, ps),
+        node.solver;
+        sensealg=TrackerAdjoint(),
+        node.kwargs...,
     )
 
     stₙ = (;
         model=model.st,
         stats=AnyWrapper(get_sol_stats(sol)),
         # stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
-        st.multiple_shooting, st.training
+        st.multiple_shooting,
+        st.training,
     )
 
     st.training isa Val{false} && return sol, stₙ
@@ -45,10 +51,10 @@ end
 
 # Stabilized neural ODE: essentially a continuous relaxation of a DAE (our version)
 @concrete struct StabilizedODEFunction <: Function
-    augment_dim
-    f
-    Fg
-    γ
+    augment_dim::Any
+    f::Any
+    Fg::Any
+    γ::Any
 end
 
 SciMLBase.isinplace(::StabilizedODEFunction) = false
@@ -71,8 +77,14 @@ function StabilizedODEFunction(f, g, γ; kwargs...)
     return StabilizedODEFunction(ODEFunction(f), g, γ; kwargs...)
 end
 
-function StabilizedODEFunction(f::ODEFunction, g, γ; manifold_jacobian=nothing,
-        jacobian_ad=AutoForwardDiff(), augment_dim=nothing)
+function StabilizedODEFunction(
+    f::ODEFunction,
+    g,
+    γ;
+    manifold_jacobian=nothing,
+    jacobian_ad=AutoForwardDiff(),
+    augment_dim=nothing,
+)
     @assert !SciMLBase.isinplace(f) "StabilizedODEFunction does not support inplace \
                                      ODEFunctions."
 
@@ -86,56 +98,83 @@ function StabilizedODEFunction(f::ODEFunction, g, γ; manifold_jacobian=nothing,
         gᵤₜ = BatchedOps.reshape(ArrayInterface.aos_to_soa(g(u, t)), :, 1)
         Jᵀ = BatchedOps.adjoint(J)
 
-        return ArrayInterface.aos_to_soa(batched_matmul(
-            Jᵀ, batched_matmul(J, batched_matmul(Jᵀ, gᵤₜ))))
+        return ArrayInterface.aos_to_soa(
+            batched_matmul(Jᵀ, batched_matmul(J, batched_matmul(Jᵀ, gᵤₜ))),
+        )
     end
 
     return StabilizedODEFunction(augment_dim, f, Fg, γ)
 end
 
 @concrete struct StabilizedNeuralODE <: AbstractNeuralODE
-    augment_dim
-    model
-    tspan
-    solver
-    kwargs
-    g
-    γ
-    jacobian_ad
-    manifold_jacobian
+    augment_dim::Any
+    model::Any
+    tspan::Any
+    solver::Any
+    kwargs::Any
+    g::Any
+    γ::Any
+    jacobian_ad::Any
+    manifold_jacobian::Any
 end
 
-function StabilizedNeuralODE(model, g::G, γ, tspan, solver=Tsit5(); augment_dim=nothing,
-        manifold_jacobian=nothing, jacobian_ad=AutoForwardDiff(), kwargs...) where {G}
+function StabilizedNeuralODE(
+    model,
+    g::G,
+    γ,
+    tspan,
+    solver=Tsit5();
+    augment_dim=nothing,
+    manifold_jacobian=nothing,
+    jacobian_ad=AutoForwardDiff(),
+    kwargs...,
+) where {G}
     return StabilizedNeuralODE(
-        augment_dim, model, tspan, solver, kwargs, g, γ, jacobian_ad, manifold_jacobian)
+        augment_dim,
+        model,
+        tspan,
+        solver,
+        kwargs,
+        g,
+        γ,
+        jacobian_ad,
+        manifold_jacobian,
+    )
 end
 
-function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
+function (node::StabilizedNeuralODE)(x::AbstractArray{T,N}, ps, st) where {T,N}
     model = StatefulLuxLayer{true}(node.model, nothing, st.model)
     dudt = @closure (u, p, t) -> model(ArrayWithTime(u, t), p).array
 
-    u₀ = node.augment_dim === nothing ? x :
-         cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
+    u₀ =
+        node.augment_dim === nothing ? x :
+        cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
 
     init_g = LuxLib.Utils.remove_tracking(node.g(x, first(node.tspan)))
     constraints = @closure (u, t) -> node.g(u, t) .- init_g
 
     odef = StabilizedODEFunction(
-        ODEFunction{false}(dudt), constraints, node.γ; node.jacobian_ad,
-        node.manifold_jacobian, node.augment_dim
+        ODEFunction{false}(dudt),
+        constraints,
+        node.γ;
+        node.jacobian_ad,
+        node.manifold_jacobian,
+        node.augment_dim,
     )
 
     sol = solve(
-        ODEProblem(odef, u₀, node.tspan, ps), node.solver;
-        sensealg=TrackerAdjoint(), node.kwargs...
+        ODEProblem(odef, u₀, node.tspan, ps),
+        node.solver;
+        sensealg=TrackerAdjoint(),
+        node.kwargs...,
     )
 
     stₙ = (;
         model=model.st,
         stats=AnyWrapper(get_sol_stats(sol)),
         # stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
-        st.multiple_shooting, st.training
+        st.multiple_shooting,
+        st.training,
     )
 
     st.training isa Val{false} && return sol, stₙ
@@ -143,33 +182,56 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N
 end
 
 @concrete struct ManifoldProjectedNeuralODE <: AbstractNeuralODE
-    augment_dim
-    model
-    tspan
-    solver
-    kwargs
-    g
-    callback_fn
+    augment_dim::Any
+    model::Any
+    tspan::Any
+    solver::Any
+    kwargs::Any
+    g::Any
+    callback_fn::Any
 end
 
 function ManifoldProjectedNeuralODE(
-        model, g::G, tspan, solver=Tsit5(); projection_function=ManifoldProjection,
-        jacobian_ad=AutoForwardDiff(), manifold_jacobian=nothing, projection_kwargs=(;),
-        callback=nothing, augment_dim=nothing, kwargs...) where {G}
+    model,
+    g::G,
+    tspan,
+    solver=Tsit5();
+    projection_function=ManifoldProjection,
+    jacobian_ad=AutoForwardDiff(),
+    manifold_jacobian=nothing,
+    projection_kwargs=(;),
+    callback=nothing,
+    augment_dim=nothing,
+    kwargs...,
+) where {G}
     callback_projection = @closure g -> projection_function(
-        g; manifold_jacobian, save=true, jacobian_ad, projection_kwargs...)
-    callback_fn = callback === nothing ? callback_projection :
-                  @closure g -> SciMLBase.CallbackSet(callback, callback_projection(g))
-    return ManifoldProjectedNeuralODE(augment_dim, model, tspan, solver, kwargs,
-        g, callback_fn)
+        g;
+        manifold_jacobian,
+        save=true,
+        jacobian_ad,
+        projection_kwargs...,
+    )
+    callback_fn =
+        callback === nothing ? callback_projection :
+        @closure g -> SciMLBase.CallbackSet(callback, callback_projection(g))
+    return ManifoldProjectedNeuralODE(
+        augment_dim,
+        model,
+        tspan,
+        solver,
+        kwargs,
+        g,
+        callback_fn,
+    )
 end
 
-function (node::ManifoldProjectedNeuralODE)(x::AbstractArray{T, N}, ps, st) where {T, N}
+function (node::ManifoldProjectedNeuralODE)(x::AbstractArray{T,N}, ps, st) where {T,N}
     model = StatefulLuxLayer{true}(node.model, nothing, st.model)
     dudt = @closure (u, p, t) -> model(ArrayWithTime(u, t), p).array
 
-    u₀ = node.augment_dim === nothing ? x :
-         cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
+    u₀ =
+        node.augment_dim === nothing ? x :
+        cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
 
     init_g = LuxLib.Utils.remove_tracking(node.g(u₀, first(node.tspan)))
     constraints = @closure (u, t) -> node.g(u, t) .- init_g
@@ -177,15 +239,19 @@ function (node::ManifoldProjectedNeuralODE)(x::AbstractArray{T, N}, ps, st) wher
     prob = ODEProblem(ODEFunction{false}(dudt), u₀, node.tspan, ps)
 
     sol = solve(
-        prob, node.solver; callback=node.callback_fn(constraints),
-        sensealg=TrackerAdjoint(), node.kwargs...
+        prob,
+        node.solver;
+        callback=node.callback_fn(constraints),
+        sensealg=TrackerAdjoint(),
+        node.kwargs...,
     )
 
     stₙ = (;
         model=model.st,
         stats=AnyWrapper(get_sol_stats(sol)),
         # stats=AnyWrapper(merge_stats(st.stats.val, get_sol_stats(sol))),
-        st.multiple_shooting, st.training
+        st.multiple_shooting,
+        st.training,
     )
 
     st.training isa Val{false} && return sol, stₙ

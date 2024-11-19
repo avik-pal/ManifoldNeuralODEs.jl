@@ -22,8 +22,15 @@ function Optimisers.init(o::StochasticLBFGS, x::AbstractArray)
     fill!(S, false)
     f_old = o.f(x)
     return (;
-        Y, S, x_old=copy(x), dx_old=zero.(x), iter=1, ξ=similar(x), α=o.ᾱ, f_old,
-        σ²=OnlineStats.Variance(; weight=McclainWeight(eltype(f_old)(0.1)))
+        Y,
+        S,
+        x_old=copy(x),
+        dx_old=zero.(x),
+        iter=1,
+        ξ=similar(x),
+        α=o.ᾱ,
+        f_old,
+        σ²=OnlineStats.Variance(; weight=McclainWeight(eltype(f_old)(0.1))),
     )
 end
 
@@ -31,11 +38,11 @@ function Optimisers.apply!(o::StochasticLBFGS, state, x::AbstractArray{T}, dx) w
     update_YS!(o, state, x, dx)
     p = search_direction(o, state, dx)
     converged = false
-    for _ in 1:(o.maxiters)
+    for _ = 1:(o.maxiters)
         @. state.ξ = x + state.α * p
         converged, fξ = acceptance_indicator(o, state, state.ξ)
-        @set! state.α = converged * (1 / state.iter)^o.ρ * o.ᾱ +
-                        (1 - converged) * o.κ * state.α
+        @set! state.α =
+            converged * (1 / state.iter)^o.ρ * o.ᾱ + (1 - converged) * o.κ * state.α
         @set! state.iter += 1
         if converged
             @set! state.f_old = fξ

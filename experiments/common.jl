@@ -12,11 +12,7 @@ struct ProgressTableWithCSVLogging
     dataframe::DataFrame
 end
 
-function ProgressTableWithCSVLogging(;
-        header,
-        log_dir::String,
-        kwargs...
-)
+function ProgressTableWithCSVLogging(; header, log_dir::String, kwargs...)
     progress_table = ProgressTable(; header, kwargs...)
     csv_file = joinpath(log_dir, "results.csv")
     dataframe = DataFrame(Dict(h => [] for h in header))
