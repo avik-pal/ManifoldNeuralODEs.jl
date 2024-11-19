@@ -25,6 +25,8 @@ include("nonlinear_solve.jl")
 
 include("multiple_shooting.jl")
 
+include("stochastic_lbfgs.jl")
+
 # !!!Hack warning!!!
 const LuxLibTrackerExt = Base.get_extension(LuxLib, :LuxLibTrackerExt)
 
@@ -58,5 +60,7 @@ export SecondOrderDynamics
 export SingleFactorizeBatchedNewtonRaphson, BatchedNewtonRaphson
 
 export SimpleManifoldProjection, ManifoldProjection
+
+export StochasticLBFGS
 
 end

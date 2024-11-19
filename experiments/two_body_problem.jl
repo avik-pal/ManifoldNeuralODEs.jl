@@ -9,8 +9,8 @@ end
 
 using ManifoldNeuralODEs, OrdinaryDiffEq, LinearAlgebra, Random, StableRNGs, Boltz,
       ComponentArrays, ArrayInterface
-using Optimization, OptimizationOptimJL, OptimizationOptimisers, OptimizationNLopt,
-      LineSearches, ParameterSchedulers, LineSearches
+using Optimization, OptimizationOptimJL, OptimizationOptimisers, LineSearches,
+      ParameterSchedulers, LineSearches
 using OnlineStats, Printf, Statistics, ProgressTables, Setfield
 using JLD2
 
@@ -18,6 +18,10 @@ using Comonicon: @main
 
 @isdefined(includet) ? includet("plotting.jl") : include("plotting.jl")
 @isdefined(includet) ? includet("common.jl") : include("common.jl")
+
+to_carray(ps::ComponentArray{T}, ::Type{T}, axes) where {T} = ps
+to_carray(ps::ComponentArray, ::Type{T}, axes) where {T} = T.(ps)
+to_carray(ps::AbstractArray, T::Type, axes) = to_carray(ComponentArray(ps, axes), T, axes)
 
 function initial_conditions(rng::AbstractRNG, ::Type{T}, N::Int) where {T}
     e = (1 // 2) .+ (rand(rng, T, N) ./ 5) # eccentricity drawn from [0.5, 0.7]
@@ -148,13 +152,6 @@ function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
     return target_points, target_tsteps, target_points_gt, target_tsteps_gt
 end
 
-to_carray(ps::ComponentArray, ::Type, axes) = ps
-to_carray(ps::AbstractArray{T}, ::Type{T}, axes) where {T} = ComponentArray(ps)
-function to_carray(ps::AbstractArray, ::Type{T}, axes) where {T}
-    ps_ca = ComponentArray(ps, axes)
-    return T.(ps_ca)
-end
-
 function train_model(
         kind::Symbol;
         seed::Int=1234,
@@ -164,9 +161,8 @@ function train_model(
         minibatch_scheduler=CosAnneal(
             minibatch_optimizer.eta, minibatch_optimizer.eta / 10, minibatch_epochs * 25
         ),
-        fullbatch_optimizer=NLopt.LD_LBFGS(),
-        # fullbatch_optimizer=BFGS(; linesearch=LineSearches.StrongWolfe()),
-        fullbatch_maxiters=250,
+        fullbatch_optimizer=Descent(0.0001f0),
+        fullbatch_maxiters=1000,
         # Dataloader options
         time_length_each::Int=16, tjump::Int=2,
         # Model options
@@ -282,7 +278,7 @@ function train_model(
         end
     else
         (θ, (u0s, ts, targets)) -> begin
-        θ = to_carray(θ, psT, ps_axes)
+            θ = to_carray(θ, psT, ps_axes)
             return data_loss(smodel((u0s, ts), θ), targets)
         end
     end
@@ -422,8 +418,7 @@ function train_model(
 
     res_minibatch = solve(
         opt_prob, minibatch_optimizer;
-        # epochs=minibatch_epochs,
-        epochs=1,
+        epochs=minibatch_epochs,
         callback=simple_callback
     )
 
@@ -492,8 +487,7 @@ function train_model(
     )
     res_fullbatch = solve(
         opt_prob, minibatch_optimizer;
-        # epochs=fullbatch_maxiters * 10,
-        epochs=1,
+        epochs=fullbatch_maxiters,
         callback=simple_callback
     )
 
@@ -513,23 +507,16 @@ function train_model(
     opt_prob = OptimizationProblem(
         opt_func, res_fullbatch.u, (target_points[1], target_tsteps, target_points))
 
-    # try
+    if fullbatch_optimizer isa StochasticLBFGS && fullbatch_optimizer.f === identity
+        @set! fullbatch_optimizer.f = Base.Fix2(
+            loss_function, (target_points[1], target_tsteps, target_points)
+        )
+    end
+
     res_fullbatch = solve(
         opt_prob, fullbatch_optimizer;
-        maxiters=fullbatch_maxiters, callback=simple_callback            # allow_f_increases=true
+        maxiters=fullbatch_maxiters, callback=simple_callback
     )
-    # catch err
-    #     @error "got an error: " err
-    #     @printf "trying again...\n"
-    #     try
-    #         res_fullbatch = solve(
-    #             opt_prob, fullbatch_optimizer;
-    #             maxiters=fullbatch_maxiters, callback=simple_callback                # allow_f_increases=true
-    #         )
-    #     catch err
-    #         @error "got an error again: " err
-    #     end
-    # end
 
     final_loss = loss_function(
         res_fullbatch.u, (target_points[1], target_tsteps, target_points)
@@ -553,7 +540,7 @@ end
         kind::String="projected";
         seed::Int=1234,
         minibatch_epochs::Int=100,
-        fullbatch_maxiters::Int=250
+        fullbatch_maxiters::Int=1000
 )
     train_model(Symbol(kind); seed, minibatch_epochs, fullbatch_maxiters)
 end
