@@ -161,8 +161,8 @@ function train_model(
         minibatch_scheduler=CosAnneal(
             minibatch_optimizer.eta, minibatch_optimizer.eta / 10, minibatch_epochs * 25
         ),
-        fullbatch_optimizer=Descent(0.0001f0),
-        fullbatch_maxiters=1000,
+        fullbatch_optimizer=Descent(0.0003f0),
+        fullbatch_maxiters=2000,
         # Dataloader options
         time_length_each::Int=16, tjump::Int=2,
         # Model options
@@ -426,19 +426,23 @@ function train_model(
         res_minibatch.u, (target_points[1], target_tsteps, target_points)
     )
     simple_callback((; u=res_minibatch.u, iter=-1), final_loss)
-    terminate_run(progress_table)
 
     dloss, closs = get_validation_losses((; u=res_minibatch.u, iter=-1))
-    @printf "Minibatch Training Completed. Final Loss: %.9f\tData Loss \
-             %.9f\tCons Loss %.9f\n" final_loss dloss closs
+
+    add_data_row(
+        progress_table,
+        [
+            "Minibatch Training", -1, final_loss, 0.0, 0.0, -1, -1, -1, -1, -1, -1,
+            -1, -1, -1, dloss, closs
+        ]
+    )
+    terminate_run(progress_table)
 
     # Fullbatch Training
     running_loss = OnlineStats.CircBuff(eltype(loss_initial), print_every; rev=true)
     running_time = OnlineStats.CircBuff(Float64, print_every; rev=true)
     cur_time = time()
     phase = "I"
-
-    # TODO: store the final results in the CSV file as well
 
     simple_callback = (opt_state, loss) -> begin
         elapsed_time = time() - cur_time
@@ -497,6 +501,15 @@ function train_model(
     plotting_callback((u=res_fullbatch.u, iter=-1), loss_after_fullbatch1)
     force_plot = false
 
+    dloss, closs = get_validation_losses((; u=res_fullbatch.u, iter=-1))
+
+    add_data_row(
+        progress_table,
+        [
+            "Fullbatch Training Phase I", -1, loss_after_fullbatch1, 0.0, 0.0, -1, -1, -1,
+            -1, -1, -1, -1, -1, -1, dloss, closs
+        ]
+    )
     terminate_run(progress_table)
 
     # Fullbatch Training Phase II
@@ -523,11 +536,17 @@ function train_model(
     )
 
     simple_callback((; u=res_fullbatch.u, iter=-1), final_loss)
-    terminate_run(progress_table, true)
 
     dloss, closs = get_validation_losses((; u=res_fullbatch.u, iter=-1))
-    @printf "Training Completed. Final Loss: %.9f\tData Loss \
-             %.9f\tCons Loss %.9f\n" final_loss dloss closs
+
+    add_data_row(
+        progress_table,
+        [
+            "Fullbatch Training Phase II", -1, final_loss, 0.0, 0.0, -1, -1, -1, -1, -1,
+            -1, -1, -1, -1, -1, -1, dloss, closs
+        ]
+    )
+    terminate_run(progress_table, true)
 
     force_plot = true
     plotting_callback((u=res_fullbatch.u, iter=-1), final_loss)
@@ -540,7 +559,7 @@ end
         kind::String="projected";
         seed::Int=1234,
         minibatch_epochs::Int=100,
-        fullbatch_maxiters::Int=1000
+        fullbatch_maxiters::Int=2000
 )
     train_model(Symbol(kind); seed, minibatch_epochs, fullbatch_maxiters)
 end
