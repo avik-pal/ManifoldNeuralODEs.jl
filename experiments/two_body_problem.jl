@@ -530,7 +530,7 @@ function train_model(
         [
             "Minibatch Training",
             -1,
-            final_loss,
+            -1,
             0.0,
             0.0,
             -1,
@@ -690,8 +690,6 @@ function train_model(
             final_loss,
             0.0,
             0.0,
-            -1,
-            -1,
             -1,
             -1,
             -1,
