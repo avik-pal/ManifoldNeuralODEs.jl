@@ -415,6 +415,7 @@ function train_model(
                 fig = plot_trajectory(
                     long_tsteps,
                     pred_traj;
+                    target_points_gt=target_points_gt,
                     N=4,
                     colorscheme=:seaborn_bright,
                     constraints,

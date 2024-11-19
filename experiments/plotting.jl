@@ -3,6 +3,7 @@ using CairoMakie
 @views function plot_trajectory(
     tsteps,
     pred_traj;
+    target_points_gt=nothing,
     N=1,
     colorscheme=:seaborn_bright,
     constraints=nothing,
@@ -114,28 +115,16 @@ using CairoMakie
         initial_cons = constraints(pred_traj[:, :, 1], tsteps[1])
         cons_sat = constraints.(eachslice(pred_traj; dims=3), tsteps) .- (initial_cons,)
 
-        means = [vec(mean(x; dims=2)) for x in cons_sat]
-        vars = [vec(var(x; dims=2)) for x in cons_sat]
-
-        mean_window_mean = [similar(m) for m in means]
-        for j in eachindex(means[1]), i in eachindex(means)
-            mean_window_mean[i][j] = mean([xx[j] for xx in means[max(1, i - 2500):i]])
-        end
+        means = [vec(mean(abs, x; dims=2)) for x in cons_sat]
 
         for i in eachindex(means[1])
-            mi = [x[i] for x in means]
-            mmi = [x[i] for x in mean_window_mean]
-            vi = [x[i] for x in vars]
-            CairoMakie.lines!(ax_4, tsteps, mi; color=colors[i], linewidth=2)
             CairoMakie.lines!(
                 ax_4,
                 tsteps,
-                mmi;
+                [x[i] for x in means];
                 color=colors[i],
-                linestyle=:dash,
-                linewidth=2,
+                linewidth=0.5,
             )
-            CairoMakie.band!(ax_4, tsteps, mi .- vi, mi .+ vi; color=colors[i])
         end
 
         CairoMakie.hlines!(ax_4, 0; color=:black, linestyle=:dash)
@@ -144,41 +133,34 @@ using CairoMakie
         end
 
         CairoMakie.linkxaxes!(ax_4, ax_dynamics)
+    end
 
-        if idx !== nothing
-            ax_2.xlabelvisible = false
-            ax_2.xticklabelsvisible = false
-            ax_2.xticksvisible = false
+    if target_points_gt !== nothing
+        ax_5 = CairoMakie.Axis(
+            fig[2, 2];
+            xlabel=L"t",
+            ylabel="MSE Ground Truth",
+            yaxisposition=:right,
+        )
 
-            ax_5 = CairoMakie.Axis(
-                fig[2, 2];
-                xlabel=L"t",
-                ylabel=L"\mathcal{M}(u(t), t)",
-                yaxisposition=:right,
+        diffs = [
+            mean(abs2, target_points_gt[i] .- pred_traj[:, :, i]; dims=2) for
+            i = 1:size(pred_traj, 3)
+        ]
+
+        for i in eachindex(diffs[1])
+            CairoMakie.lines!(
+                ax_5,
+                tsteps,
+                [x[i] for x in diffs];
+                color=colors[i],
+                linewidth=0.5,
             )
+        end
 
-            for i in eachindex(means[1])
-                mi = [x[i] for x in means[1:idx]]
-                mmi = [x[i] for x in mean_window_mean[1:idx]]
-                vi = [x[i] for x in vars[1:idx]]
-                CairoMakie.lines!(ax_5, tsteps[1:idx], mi; color=colors[i], linewidth=2)
-                CairoMakie.lines!(
-                    ax_5,
-                    tsteps[1:idx],
-                    mmi;
-                    color=colors[i],
-                    linestyle=:dash,
-                    linewidth=2,
-                )
-                CairoMakie.band!(ax_5, tsteps[1:idx], mi .- vi, mi .+ vi; color=colors[i])
-            end
-
-            CairoMakie.hlines!(ax_5, 0; color=:black, linestyle=:dash)
-            if train_end !== nothing
-                CairoMakie.vlines!(ax_5, train_end; color=:black, linestyle=:dash)
-            end
-
-            CairoMakie.linkxaxes!(ax_5, ax_2)
+        CairoMakie.hlines!(ax_5, 0; color=:black, linestyle=:dash)
+        if train_end !== nothing
+            CairoMakie.vlines!(ax_5, train_end; color=:black, linestyle=:dash)
         end
     end
 
