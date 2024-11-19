@@ -11,11 +11,11 @@ end
 
 # A basic neural ODE
 @concrete struct NeuralODE <: AbstractNeuralODE
-    augment_dim::Any
-    model::Any
-    tspan::Any
-    solver::Any
-    kwargs::Any
+    augment_dim
+    model
+    tspan
+    solver
+    kwargs
 end
 
 function NeuralODE(model, tspan, solver=Tsit5(); augment_dim=nothing, kwargs...)
@@ -51,10 +51,10 @@ end
 
 # Stabilized neural ODE: essentially a continuous relaxation of a DAE (our version)
 @concrete struct StabilizedODEFunction <: Function
-    augment_dim::Any
-    f::Any
-    Fg::Any
-    γ::Any
+    augment_dim
+    f
+    Fg
+    γ
 end
 
 SciMLBase.isinplace(::StabilizedODEFunction) = false
@@ -107,15 +107,15 @@ function StabilizedODEFunction(
 end
 
 @concrete struct StabilizedNeuralODE <: AbstractNeuralODE
-    augment_dim::Any
-    model::Any
-    tspan::Any
-    solver::Any
-    kwargs::Any
-    g::Any
-    γ::Any
-    jacobian_ad::Any
-    manifold_jacobian::Any
+    augment_dim
+    model
+    tspan
+    solver
+    kwargs
+    g
+    γ
+    jacobian_ad
+    manifold_jacobian
 end
 
 function StabilizedNeuralODE(
@@ -182,13 +182,13 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T,N}, ps, st) where {T,N}
 end
 
 @concrete struct ManifoldProjectedNeuralODE <: AbstractNeuralODE
-    augment_dim::Any
-    model::Any
-    tspan::Any
-    solver::Any
-    kwargs::Any
-    g::Any
-    callback_fn::Any
+    augment_dim
+    model
+    tspan
+    solver
+    kwargs
+    g
+    callback_fn
 end
 
 function ManifoldProjectedNeuralODE(

@@ -21,7 +21,7 @@ function update_ts(node::AbstractNeuralODE, ts)
 end
 
 @concrete struct SecondOrderDynamics <: LuxCore.AbstractLuxWrapperLayer{:model}
-    model::Any
+    model
 end
 
 function (model::SecondOrderDynamics)(x::AbstractArray, ps, st)

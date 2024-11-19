@@ -45,8 +45,8 @@ end
 default_abstol(::Type{T}) where {T} = real(oneunit(T)) * (eps(real(one(T))))^(4 // 5)
 
 @concrete struct NeuralODESolution
-    u::Any
-    t::Any
+    u
+    t
     retcode::ReturnCode.T
 end
 

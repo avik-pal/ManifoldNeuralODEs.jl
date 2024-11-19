@@ -8,10 +8,10 @@ end
 # Simple Manifold Projection: Doesn't construct a NonlinearProblem so we AD through it if
 # needed. Also useful for generating data
 @concrete struct SimpleManifoldProjection <: AbstractManifoldProjectionAlgorithm
-    g::Any
-    jacobian_ad::Any
-    manifold_jacobian::Any
-    kwargs::Any
+    g
+    jacobian_ad
+    manifold_jacobian
+    kwargs
 end
 
 function SimpleManifoldProjection(
@@ -72,10 +72,10 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, _, t)
 end
 
 @concrete struct ManifoldProjection <: AbstractManifoldProjectionAlgorithm
-    g::Any
-    jacobian_ad::Any
-    manifold_jacobian::Any
-    kwargs::Any
+    g
+    jacobian_ad
+    manifold_jacobian
+    kwargs
     single_factorize::Bool
 end
 

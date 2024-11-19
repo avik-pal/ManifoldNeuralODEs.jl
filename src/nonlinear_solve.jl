@@ -14,7 +14,7 @@ const BatchedNonlinearSolution{T,N,uType,R,P,O,uType2,S,Tr} = SciMLBase.Nonlinea
 }
 
 @concrete struct SingleFactorizeBatchedNewtonRaphson <: AbstractBatchedNonlinearAlgorithm
-    approximate_jacobian::Any
+    approximate_jacobian
 end
 
 function SciMLBase.__solve(
