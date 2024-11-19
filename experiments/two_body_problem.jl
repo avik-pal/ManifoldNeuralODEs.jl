@@ -56,7 +56,11 @@ end
 
 function constraints_jacobian(u, _)
     q1, q2, p1, p2 = eachrow(u)
-    return ArrayInterface.aos_to_soa(reshape(stack((p2, -p1, -q2, q1); dims=1), 1, 4, :))
+    q1 = reshape(q1, 1, size(q1)...)
+    q2 = reshape(q2, 1, size(q2)...)
+    p1 = reshape(p1, 1, size(p1)...)
+    p2 = reshape(p2, 1, size(p2)...)
+    return ArrayInterface.aos_to_soa(reshape(vcat(p2, -p1, -q2, q1), 1, 4, :))
 end
 
 function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
@@ -163,7 +167,11 @@ function train_model(
         minibatch_optimizer.eta / 10,
         minibatch_epochs * 25,
     ),
-    fullbatch_optimizer=Descent(0.0003f0),
+    # fullbatch_optimizer=Descent(0.0003f0),
+    fullbatch_optimizer=BFGS(;
+        linesearch=LineSearches.HagerZhang(),
+        initial_stepnorm=0.001f0,
+    ),
     fullbatch_maxiters=2000,
     # Dataloader options
     time_length_each::Int=16,
@@ -172,7 +180,7 @@ function train_model(
     nhidden::Int=3,
     hidden_dims::Int=64,
     solver=Tsit5(),
-    gamma=1.0f0,
+    gamma=5.0f0,
     ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false, verbose=false),
     # Plotting/Visualization
     print_every=100,
@@ -306,7 +314,7 @@ function train_model(
             solver;
             manifold_jacobian=constraints_jacobian,
             jacobian_ad=AutoForwardDiff(),
-            projection_kwargs=(; abstol=1e-4),
+            projection_kwargs=(; abstol=1e-6, single_factorize=true),
             ode_solver_options...,
         )
     elseif kind == :stabilized
@@ -618,7 +626,7 @@ function train_model(
     res_fullbatch = solve(
         opt_prob,
         minibatch_optimizer;
-        epochs=fullbatch_maxiters,
+        epochs=fullbatch_maxiters * 10,
         callback=simple_callback,
     )
 
@@ -633,7 +641,7 @@ function train_model(
     add_data_row(
         progress_table,
         [
-            "Fullbatch Training Phase I",
+            "Fullbatch Training I",
             -1,
             loss_after_fullbatch1,
             0.0,
@@ -686,7 +694,7 @@ function train_model(
     add_data_row(
         progress_table,
         [
-            "Fullbatch Training Phase II",
+            "Fullbatch Training II",
             -1,
             final_loss,
             0.0,
@@ -714,10 +722,10 @@ function train_model(
 end
 
 @main function main(
-    kind::String="projected";
+    kind::String="stabilized";
     seed::Int=1234,
     minibatch_epochs::Int=100,
-    fullbatch_maxiters::Int=2000,
+    fullbatch_maxiters::Int=250,
 )
     train_model(Symbol(kind); seed, minibatch_epochs, fullbatch_maxiters)
 end

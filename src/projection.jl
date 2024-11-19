@@ -229,9 +229,14 @@ function perform_robust_manifold_projection!(
             uₛ = reshape(first(fetch_zλ(sol.u))[1:us, :], size(u))
             copyto!(integrator.u, uₛ)
         end
+    elseif sol isa Tracker.TrackedArray
+        uₛ = reshape(first(fetch_zλ(sol))[1:us, :], size(u))
+        integrator.u = uₛ
     else  # Tracing based AD will come here
         error("Support for $(typeof(sol)) not implemented yet...")
     end
 
     return
 end
+
+Base.getindex(A::SciMLBase.AbstractNoTimeSolution, I::Vararg{Int, N}) where {N} = A.u[I...]
