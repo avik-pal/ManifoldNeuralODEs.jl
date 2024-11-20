@@ -170,7 +170,7 @@ function train_model(
     # fullbatch_optimizer=Descent(0.0003f0),
     fullbatch_optimizer=BFGS(;
         linesearch=LineSearches.HagerZhang(),
-        initial_stepnorm=0.001f0,
+        initial_stepnorm=0.01f0,
     ),
     fullbatch_maxiters=2000,
     # Dataloader options
@@ -666,6 +666,7 @@ function train_model(
     phase = "II"
     print_every = 5
     print_header(progress_table)
+    print_every = 5
 
     opt_prob = OptimizationProblem(
         opt_func,
@@ -739,7 +740,7 @@ function train_model(
 end
 
 @main function main(
-    kind::String="projection";
+    kind::String="projected";
     seed::Int=1234,
     minibatch_epochs::Int=100,
     fullbatch_maxiters::Int=250,

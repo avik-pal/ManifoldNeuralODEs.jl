@@ -238,3 +238,5 @@ function perform_robust_manifold_projection!(
 
     return
 end
+
+# Base.getindex(A::SciMLBase.AbstractNoTimeSolution, I::Vararg{Int, N}) where {N} = A.u[I...]
