@@ -180,7 +180,7 @@ function train_model(
     nhidden::Int=3,
     hidden_dims::Int=64,
     solver=Tsit5(),
-    gamma=5.0f0,
+    gamma=0.05f0,
     ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false, verbose=false),
     # Plotting/Visualization
     print_every=100,
@@ -664,6 +664,7 @@ function train_model(
     # Fullbatch Training Phase II
     @printf "Starting Fullbatch Training Phase II...\n"
     phase = "II"
+    print_every = 5
     print_header(progress_table)
 
     opt_prob = OptimizationProblem(
@@ -677,12 +678,28 @@ function train_model(
             Base.Fix2(loss_function, (target_points[1], target_tsteps, target_points))
     end
 
-    res_fullbatch = solve(
-        opt_prob,
-        fullbatch_optimizer;
-        maxiters=fullbatch_maxiters,
-        callback=simple_callback,
-    )
+    try
+        res_fullbatch = solve(
+            opt_prob,
+            fullbatch_optimizer;
+            maxiters=fullbatch_maxiters,
+            callback=simple_callback,
+        )
+    catch
+        res_fullbatch = solve(
+            opt_prob,
+            fullbatch_optimizer;
+            maxiters=fullbatch_maxiters ÷ 2,
+            callback=simple_callback,
+        )
+    finally
+        res_fullbatch = solve(
+            opt_prob,
+            fullbatch_optimizer;
+            maxiters=fullbatch_maxiters ÷ 20,
+            callback=simple_callback,
+        )
+    end
 
     final_loss =
         loss_function(res_fullbatch.u, (target_points[1], target_tsteps, target_points))
