@@ -1,12 +1,3 @@
-begin
-    import Pkg
-    Pkg.activate(@__DIR__)
-    Pkg.instantiate()
-    path = joinpath(@__DIR__, "..")
-    path ∈ LOAD_PATH || push!(LOAD_PATH, path)
-    @info "Current Environment Stack:" LOAD_PATH
-end
-
 using ManifoldNeuralODEs,
     OrdinaryDiffEq,
     LinearAlgebra,
@@ -16,11 +7,7 @@ using ManifoldNeuralODEs,
     ComponentArrays,
     ArrayInterface
 using Optimization,
-    OptimizationOptimJL,
-    OptimizationOptimisers,
-    LineSearches,
-    ParameterSchedulers,
-    LineSearches
+    OptimizationOptimJL, OptimizationOptimisers, LineSearches, ParameterSchedulers
 using OnlineStats, Printf, Statistics, ProgressTables, Setfield
 using JLD2
 
@@ -28,10 +15,6 @@ using Comonicon: @main
 
 @isdefined(includet) ? includet("plotting.jl") : include("plotting.jl")
 @isdefined(includet) ? includet("common.jl") : include("common.jl")
-
-to_carray(ps::ComponentArray{T}, ::Type{T}, axes) where {T} = ps
-to_carray(ps::ComponentArray, ::Type{T}, axes) where {T} = T.(ps)
-to_carray(ps::AbstractArray, T::Type, axes) = to_carray(ComponentArray(ps, axes), T, axes)
 
 function initial_conditions(rng::AbstractRNG, ::Type{T}, N::Int) where {T}
     e = (1 // 2) .+ (rand(rng, T, N) ./ 5) # eccentricity drawn from [0.5, 0.7]
@@ -49,12 +32,12 @@ function hamiltonian(u::AbstractMatrix{T}) where {T}
     return @. T(1 // 2) * (p1^2 + p2^2) - T(1) / sqrt(q1^2 + q2^2)
 end
 
-function constraints(u, _)
+function constraints(u::AbstractMatrix{T}, _) where {T}
     q1, q2, p1, p2 = eachrow(u)
     return reshape(q1 .* p2 .- q2 .* p1, 1, :)
 end
 
-function constraints_jacobian(u, _)
+function constraints_jacobian(u::AbstractMatrix{T}, _) where {T}
     q1, q2, p1, p2 = eachrow(u)
     q1 = reshape(q1, 1, size(q1)...)
     q2 = reshape(q2, 1, size(q2)...)
@@ -63,97 +46,23 @@ function constraints_jacobian(u, _)
     return ArrayInterface.aos_to_soa(reshape(vcat(p2, -p1, -q2, q1), 1, 4, :))
 end
 
-function generate_training_data(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
-    @printf "setting up the TwoBodyProblem dataset\n"
-
-    filepath = joinpath(@__DIR__, "../data", "two_body_problem_$(N)_$(T).jld2")
-    if isfile(filepath)
-        try
-            @printf "found stored data, loading it!\n"
-            target_points = load(filepath, "target_points")
-            target_tsteps = load(filepath, "target_tsteps")
-            target_points_gt = load(filepath, "target_points_gt")
-            target_tsteps_gt = load(filepath, "target_tsteps_gt")
-
-            u0 = target_points[1]
-            init_g = constraints(u0, nothing)
-            constraints_corrected = (u, t) -> constraints(u, t) .- init_g
-            max_err = maximum(
-                Base.Fix1(maximum, abs),
-                constraints_corrected.(target_points, target_tsteps),
-            )
-            @printf "max_err: %g\n" max_err
-
-            if max_err > 1e-9
-                @printf "max_err: %g is too large, regenerating the data!\n" max_err
-                rm(filepath)
-            else
-                return target_points, target_tsteps, target_points_gt, target_tsteps_gt
-            end
-        catch err
-            @printf "error while loading data: %s\n\n" err
-            rm(filepath)
-        end
-    end
-
-    @printf "dataset not found, generating it!\n"
-
-    u0 = initial_conditions(StableRNG(1234), T, N)
-    Δt = 0.1
-
-    H = hamiltonian(u0)
-    period = maximum(@. 2π * (2 * abs(H))^(-3 / 2)) + Δt
-    tspan = (0.0, period)
-
-    @printf "tspan: (%g, %g)\n" tspan[1] tspan[2]
-
-    init_g = constraints(u0, nothing)
-    constraints_corrected = (u, t) -> constraints(u, t) .- init_g
-    callback = ManifoldProjection(
-        constraints_corrected;
-        save=true,
-        manifold_jacobian=constraints_jacobian,
-        single_factorize=false,
+function generate_training_data_tbp(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
+    return generate_training_data(
+        "two_body_problem";
+        N,
+        T,
+        constraints,
+        ode_fn=two_body_problem,
+        initial_conditions,
+        get_training_tspan=u0 -> begin
+            H = hamiltonian(u0)
+            period = maximum(@. 2π * (2 * abs(H))^(-3 / 2)) + 0.1f0
+            return (0.0f0, eltype(u0)(period))
+        end,
+        constraints_jacobian,
+        long_tspan=(0.0f0, 250.0f0),
+        err_tol=1e-6,
     )
-
-    prob = ODEProblem(two_body_problem, u0, tspan, nothing)
-
-    @printf "solving the problem\n"
-
-    sol = solve(prob; callback, abstol=1e-12, reltol=1e-12, saveat=Δt, tstops=Δt)
-
-    @printf "solving the problem completed!\n"
-
-    @printf "cleaning up the solution\n"
-
-    target_points, target_tsteps = ManifoldNeuralODEs.unique_points(sol; saveat=Δt)
-    max_err = maximum(
-        Base.Fix1(maximum, abs),
-        constraints_corrected.(target_points, target_tsteps),
-    )
-    @printf "max_err: %g\n" max_err
-
-    max_err > 1e-9 && error("max_err: $(max_err) is too large...")
-
-    prob = ODEProblem(two_body_problem, u0, (0.0f0, 250.0f0), nothing)
-    long_term_sol = solve(prob, Rodas5(); callback, abstol=1e-12, reltol=1e-12, saveat=0.01)
-
-    @printf "solving the problem for ground truth (0.0, 250.0)\n"
-
-    target_points_gt, target_tsteps_gt =
-        ManifoldNeuralODEs.unique_points(long_term_sol; saveat=0.01)
-    max_err = maximum(
-        Base.Fix1(maximum, abs),
-        constraints_corrected.(target_points_gt, target_tsteps_gt),
-    )
-    @printf "max_err of constraints for ground truth (0.0, 250.0): %g\n" max_err
-
-    mkpath(dirname(filepath))
-    jldsave(filepath; target_points, target_tsteps, target_points_gt, target_tsteps_gt)
-
-    @printf "saved the data to %s!\n" filepath
-
-    return target_points, target_tsteps, target_points_gt, target_tsteps_gt
 end
 
 function train_model(
@@ -277,7 +186,7 @@ function train_model(
     )
 
     target_points, target_tsteps, target_points_gt, target_tsteps_gt =
-        generate_training_data()
+        generate_training_data_tbp()
     target_points = map(Broadcast.BroadcastFunction(Float32), target_points)
     target_tsteps = Float32.(target_tsteps)
 

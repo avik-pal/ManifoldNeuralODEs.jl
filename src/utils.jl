@@ -198,6 +198,8 @@ using Tracker: Tracker, TrackedArray
 using Zygote: Zygote
 using LinearAlgebra: LinearAlgebra
 
+@inline break_tuple(f, (a, b)) = f(a, b)
+
 @inline cat1(x, y) = vcat(x, y)
 @inline cat2(x, y) = hcat(x, y)
 for i = 3:10
@@ -210,8 +212,24 @@ end
     return quote
         Xᵢ, Xᵣ = Iterators.peel(batchview(X))
         proto′ = f(Xᵢ)
-        proto = reshape(proto′, size(proto′)..., 1)
+        proto = Base.reshape(proto′, size(proto′)..., 1)
         return Base.mapfoldl(f, $(cat_fn), Xᵣ; init=proto)
+    end
+end
+
+@generated function map(
+    f::F,
+    X::AbstractArray{T,N},
+    Y::AbstractArray{T2,N2},
+) where {F,T,N,T2,N2}
+    cat_fn = Symbol("cat", N)
+    return quote
+        Xᵢ, Xᵣ = Iterators.peel(batchview(X))
+        Yᵢ, Yᵣ = Iterators.peel(batchview(Y))
+        proto′ = f(Xᵢ, Yᵢ)
+        nsz = (size(proto′)..., 1)
+        proto = Base.reshape(proto′, nsz)
+        return Base.mapfoldl(Base.Fix1(break_tuple, f), $(cat_fn), zip(Xᵣ, Yᵣ); init=proto)
     end
 end
 
@@ -268,6 +286,19 @@ function ldiv!!(x::GenericBatchedFactorization, y::AbstractMatrix)
         return y
     end
     return x \ y
+end
+
+function backslash(x::AbstractArray{<:Number,3}, y::AbstractMatrix{<:Number})
+    return map(x, y) do xᵢ, yᵢ
+        return xᵢ \ yᵢ # TODO: use QR with column pivoting
+        # fact = LinearAlgebra.lu(xᵢ; check=false)
+        # if LinearAlgebra.issuccess(fact)
+        #     return LinearAlgebra.ldiv!(fact, yᵢ)
+        # else
+        #     @warn "LU factorization failed, falling back to QR with column pivoting."
+        #     return LinearAlgebra.qr(xᵢ, LinearAlgebra.ColumnNorm()) \ yᵢ
+        # end
+    end
 end
 
 end
