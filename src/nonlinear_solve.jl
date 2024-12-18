@@ -92,7 +92,6 @@ function SciMLBase.__solve(
 
         J = batched_jacobian(f, alg.jacobian_ad, λ)
         J_fact = BatchedOps.factorize(J)
-
         δλ = BatchedOps.ldiv!!(J_fact, fλ)
         axpy!(-1, δλ, λ)
 
