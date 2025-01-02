@@ -103,7 +103,7 @@ function generate_training_data_double_pendulum(;
 end
 
 @main function main(
-    kind::String="vanilla";
+    kind::String="projected";
     seed::Int=1234,
     minibatch_epochs::Int=400,
     fullbatch_maxiters::Int=250,
