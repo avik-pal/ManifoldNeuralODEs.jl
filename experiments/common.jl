@@ -185,6 +185,8 @@ function train_model(
         initial_stepnorm=0.01f0,
     ),
     fullbatch_maxiters=2000,
+    top_level=true,
+    no_l_bfgs=false,
     gamma=0.05f0,
     pretrain_node=nothing,
     only_minibatch=false,
@@ -223,6 +225,7 @@ function train_model(
             constraints,
             wandb_run_name,
             only_minibatch=true,
+            top_level=false,
         )
         @printf "Pretraining completed!\n"
         minibatch_epochs = minibatch_epochs - minibatch_epochs ÷ 2
@@ -509,11 +512,17 @@ function train_model(
         progress_table,
         ["Minibatch Training", -1, -1, 0.0, 0.0, -1, -1, -1, dloss, closs],
     )
-    terminate_run(progress_table)
 
     if only_minibatch
+        if top_level
+            terminate_run(progress_table, true)
+            Wandb.close(lg)
+        else
+            terminate_run(progress_table, false)
+        end
         return res_minibatch.u
     end
+    terminate_run(progress_table, false)
 
     # Fullbatch Training
     running_loss = OnlineStats.CircBuff(eltype(loss_initial), print_every; rev=true)
@@ -628,7 +637,17 @@ function train_model(
             closs,
         ],
     )
-    terminate_run(progress_table)
+    terminate_run(progress_table, no_l_bfgs)
+    if no_l_bfgs
+        force_plot = true
+        final_loss =
+            loss_function(best_weights, (target_points[1], target_tsteps, target_points))
+        plotting_callback((u=best_weights, iter=-1), final_loss)
+
+        Wandb.close(lg)
+
+        return to_carray(best_weights, psT, ps_axes)
+    end
 
     # Fullbatch Training Phase II
     @printf "Starting Fullbatch Training Phase II...\n"
@@ -678,6 +697,5 @@ function train_model(
 
     Wandb.close(lg)
 
-    θ = to_carray(best_weights, psT, ps_axes)
-    return θ
+    return to_carray(best_weights, psT, ps_axes)
 end

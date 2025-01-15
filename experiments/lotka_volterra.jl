@@ -27,21 +27,16 @@ function lotka_volterra(u, p, t)
     return stack((dx, dy); dims=1)
 end
 
-safe_log(x) = x > 0 ? log(x) : eltype(x)(-100) # prevent NaNs in log
-∇safe_log(x) = x > 0 ? 1 / x : eltype(x)(0)
-
-∇log(x) = inv(x)
-
 function constraints(u::AbstractMatrix{T}, _) where {T}
     x, y = eachrow(u)
-    return reshape(x .- log.(x) .+ y .- log.(y), 1, :)
+    return reshape(x .- NaNMath.log.(x) .+ y .- NaNMath.log.(y), 1, :)
 end
 
 function constraints_jacobian(u::AbstractMatrix{T}, _) where {T}
     x, y = eachrow(u)
     x = reshape(x, 1, 1, :)
     y = reshape(y, 1, 1, :)
-    return ArrayInterface.aos_to_soa(hcat(1 .- ∇log.(x), 1 .- ∇log.(y)))
+    return ArrayInterface.aos_to_soa(hcat(1 .- inv.(x), 1 .- inv.(y)))
 end
 
 function generate_training_data_lv(; N::Int=64, T::Type{<:AbstractFloat}=Float64)
@@ -67,11 +62,11 @@ end
 @main function main(
     kind::String="projected";
     seed::Int=1234,
-    minibatch_epochs::Int=100,
+    minibatch_epochs::Int=500,
     fullbatch_maxiters::Int=250,
     # Model options
     nhidden::Int=3,
-    hidden_dims::Int=256,
+    hidden_dims::Int=16,
     solver=Tsit5(),
     gamma=0.05f0,
     ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false, verbose=false),
@@ -133,10 +128,12 @@ end
         seed,
         minibatch_epochs,
         fullbatch_maxiters,
+        no_l_bfgs=true, # not needed in this case
         expt_dir=joinpath(@__DIR__, "..", "results", "lotka_volterra"),
         constraints=constraints,
         gamma,
         wandb_run_name,
         pretrain_node,
+        only_minibatch=true,
     )
 end

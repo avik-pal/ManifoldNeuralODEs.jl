@@ -178,6 +178,7 @@ function SciMLSensitivity.SteadyStateAdjointProblem(
     if !needs_jac # Construct an operator and use Jacobian-Free Linear Solve
         error("iterative nonlinear solver not implemented yet")
     else
+        @. J = ifelse(isnan(J), false, J) # safeguard against NaNs
         λ = BatchedOps.ldiv!!(
             BatchedOps.lu!(BatchedOps.adjoint(J)),
             reshape(dgdu_val, size(u0)),
