@@ -114,6 +114,12 @@ end
     gamma=0.05f0,
     ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false, verbose=false),
 )
+    wandb_run_name = "DBLPEN_seed-$(seed)_kind-$(kind)_minibatch-$(minibatch_epochs)_\
+                      fullbatch-$(fullbatch_maxiters)_nhid-$(nhidden)_hdim-$(hidden_dims)"
+    if occursin("stabilized", kind)
+        wandb_run_name *= "_gamma-$(gamma)"
+    end
+
     base_model = Chain(
         Dense(6 => hidden_dims, tanh; init_bias=zeros32),
         [
@@ -141,14 +147,13 @@ end
     (target_points, target_tsteps, target_points_gt, target_tsteps_gt) =
         generate_training_data_double_pendulum()
 
+    node =
+        NeuralODE(second_order_model, extrema(target_tsteps), solver; ode_solver_options...)
     if kind == "vanilla"
-        node = NeuralODE(
-            second_order_model,
-            extrema(target_tsteps),
-            solver;
-            ode_solver_options...,
-        )
+        node = node
+        pretrain_node = nothing
     elseif kind == "projected"
+        pretrain_node = node
         node = ManifoldProjectedNeuralODE(
             second_order_model,
             constraints,
@@ -160,6 +165,7 @@ end
             ode_solver_options...,
         )
     elseif kind == "stabilized"
+        pretrain_node = node
         node = StabilizedNeuralODE(
             second_order_model,
             constraints,
@@ -185,5 +191,7 @@ end
         constraints=constraints,
         gamma,
         plot_every=500,
+        wandb_run_name,
+        pretrain_node,
     )
 end

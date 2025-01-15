@@ -1,5 +1,5 @@
 using OnlineStats,
-    ProgressTables, CSV, DataFrames, Printf, ComponentArrays, ManifoldNeuralODEs
+    ProgressTables, CSV, DataFrames, Printf, ComponentArrays, ManifoldNeuralODEs, Wandb
 
 function get_sensible_estimator(f::F, os) where {F}
     val = f(OnlineStats.value(os))
@@ -186,7 +186,8 @@ function train_model(
     ),
     fullbatch_maxiters=2000,
     gamma=0.05f0,
-    initial_ps=nothing,
+    pretrain_node=nothing,
+    only_minibatch=false,
     # Dataloader options
     time_length_each::Int=16,
     tjump::Int=2,
@@ -197,7 +198,36 @@ function train_model(
     plot_every=500,
     expt_dir,
     constraints=nothing,
+    wandb_run_name::String,
 )
+    if pretrain_node !== nothing
+        @printf "Pretraining the model first...\n"
+        ps_pretrained = train_model(
+            kind,
+            (target_points, target_tsteps, target_points_gt, target_tsteps_gt),
+            pretrain_node;
+            seed,
+            minibatch_optimizer,
+            minibatch_epochs=minibatch_epochs ÷ 2,
+            minibatch_scheduler,
+            fullbatch_optimizer,
+            fullbatch_maxiters,
+            gamma,
+            time_length_each,
+            tjump,
+            print_every,
+            ckpt_every,
+            max_checkpoints,
+            plot_every,
+            expt_dir,
+            constraints,
+            wandb_run_name,
+            only_minibatch=true,
+        )
+        @printf "Pretraining completed!\n"
+        minibatch_epochs = minibatch_epochs - minibatch_epochs ÷ 2
+    end
+
     rng = Random.default_rng()
     Random.seed!(rng, seed)
 
@@ -234,6 +264,8 @@ function train_model(
         alignment=[:left, ntuple(Returns(:center), 9)...],
     )
 
+    lg = WandbLogger(; project="ManifoldNeuralODEs", name=wandb_run_name)
+
     target_points = map(Broadcast.BroadcastFunction(Float32), target_points)
     target_tsteps = Float32.(target_tsteps)
 
@@ -251,7 +283,11 @@ function train_model(
     model = ArbitraryTimeNeuralODE(node)
 
     ps, st = Lux.setup(rng, model)
-    ps = ComponentArray(ps)
+    if pretrain_node !== nothing
+        ps = ComponentArray(ps_pretrained)
+    else
+        ps = ComponentArray(ps)
+    end
     ps_axes = ComponentArrays.getaxes(ps)
     psT = eltype(ps)
 
@@ -305,6 +341,7 @@ function train_model(
 
     all_ckpts = []
     best_loss = loss_initial
+    best_weights = nothing
 
     checkpoint_callback =
         (opt_state, loss) -> begin
@@ -325,6 +362,10 @@ function train_model(
                     best_model_path = joinpath(expt_dir, "model_best.jld2")
                     @save best_model_path ps_ckpt st_ckpt
                 end
+            end
+
+            if loss < best_loss
+                best_weights = copy(opt_state.u)
             end
         end
 
@@ -352,7 +393,14 @@ function train_model(
 
                 filename = joinpath(expt_dir, "plot_$(opt_state.iter).pdf")
                 save(filename, fig)
+
+                # Wandb needs a png file
+                tmpfilename = joinpath(tempdir(), "plot_$(opt_state.iter).png")
+                save(tmpfilename, fig)
+
+                return tmpfilename
             end
+            return nothing
         end
 
     get_validation_losses =
@@ -368,6 +416,8 @@ function train_model(
             closs ≥ 1e4 && (closs = Inf)
             return dloss, closs
         end
+
+    wandb_iteration = 0
 
     simple_callback =
         (opt_state, loss) -> begin
@@ -387,21 +437,24 @@ function train_model(
             nfe = Float64(smodel.st.stats.val.nf)
             fit!(running_nfe, nfe)
 
-            if mod1(opt_state.iter, print_every) == 1
-                nfe_mean = get_sensible_estimator(mean, running_nfe)
-                nfe_std = get_sensible_estimator(std, running_nfe)
+            wandb_log = Dict{String,Any}(
+                "training_mb/loss" => loss,
+                "training_mb/eta" => eta,
+                "training_mb/nfe" => nfe,
+                "training_mb/elapsed_time" => elapsed_time,
+            )
 
+            if mod1(opt_state.iter, print_every) == 1
                 loss_mean = get_sensible_estimator(mean, running_loss)
                 loss_std = get_sensible_estimator(std, running_loss)
 
-                eta_mean = get_sensible_estimator(mean, lr_buff)
-                eta_std = get_sensible_estimator(std, lr_buff)
-
-                time_mean = get_sensible_estimator(mean, running_time)
-                time_std = get_sensible_estimator(std, running_time)
-
-                dloss, closs =
-                    opt_state.iter > 1000 ? get_validation_losses(opt_state) : (Inf, Inf)
+                if opt_state.iter > 1000
+                    dloss, closs = get_validation_losses(opt_state)
+                    wandb_log["validation/data_loss"] = dloss
+                    wandb_log["validation/conservation_loss"] = closs
+                else
+                    dloss, closs = Inf, Inf
+                end
 
                 add_data_row(
                     progress_table,
@@ -420,7 +473,15 @@ function train_model(
                 )
             end
 
-            plotting_callback(opt_state, get_sensible_estimator(mean, running_loss))
+            wandb_iteration += 1
+            wandb_log["iteration"] = wandb_iteration
+
+            fname =
+                plotting_callback(opt_state, get_sensible_estimator(mean, running_loss))
+
+            fname !== nothing && (wandb_log["plot"] = Wandb.Image(fname))
+            Wandb.log(lg, wandb_log)
+
             checkpoint_callback(opt_state, get_sensible_estimator(mean, running_loss))
 
             cur_time = time()
@@ -450,9 +511,14 @@ function train_model(
     )
     terminate_run(progress_table)
 
+    if only_minibatch
+        return res_minibatch.u
+    end
+
     # Fullbatch Training
     running_loss = OnlineStats.CircBuff(eltype(loss_initial), print_every; rev=true)
     running_time = OnlineStats.CircBuff(Float64, print_every; rev=true)
+    lr_buff = OnlineStats.CircBuff(eltype(loss_initial), print_every; rev=true)
     cur_time = time()
     phase = "I"
 
@@ -462,20 +528,34 @@ function train_model(
             fit!(running_time, elapsed_time)
             fit!(running_loss, loss)
 
+            if minibatch_scheduler !== nothing &&
+               hasfield(typeof(opt_state), :original) &&
+               phase == "I"
+                eta = minibatch_scheduler(opt_state.iter)
+                Optimisers.adjust!(opt_state.original, eta)
+            end
+
             nfe = Float64(smodel.st.stats.val.nf)
             fit!(running_nfe, nfe)
 
-            if mod1(opt_state.iter, print_every) == 1
-                nfe_mean = get_sensible_estimator(mean, running_nfe)
-                nfe_std = get_sensible_estimator(std, running_nfe)
+            wandb_log = Dict{String,Any}(
+                "training_fb/loss" => loss,
+                "training_fb/nfe" => nfe,
+                "training_fb/elapsed_time" => elapsed_time,
+            )
 
+            if @isdefined(eta)
+                wandb_log["training_fb/eta"] = eta
+            end
+
+            if mod1(opt_state.iter, print_every) == 1
                 loss_mean = get_sensible_estimator(mean, running_loss)
                 loss_std = get_sensible_estimator(std, running_loss)
 
-                time_mean = get_sensible_estimator(mean, running_time)
-                time_std = get_sensible_estimator(std, running_time)
-
                 dloss, closs = get_validation_losses(opt_state)
+
+                wandb_log["validation/data_loss"] = dloss
+                wandb_log["validation/conservation_loss"] = closs
 
                 add_data_row(
                     progress_table,
@@ -494,7 +574,15 @@ function train_model(
                 )
             end
 
-            plotting_callback(opt_state, get_sensible_estimator(mean, running_loss))
+            wandb_iteration += 1
+            wandb_log["iteration"] = wandb_iteration
+
+            fname =
+                plotting_callback(opt_state, get_sensible_estimator(mean, running_loss))
+
+            fname !== nothing && (wandb_log["plot"] = Wandb.Image(fname))
+            Wandb.log(lg, wandb_log)
+
             checkpoint_callback(opt_state, get_sensible_estimator(mean, running_loss))
 
             cur_time = time()
@@ -567,28 +655,17 @@ function train_model(
             maxiters=fullbatch_maxiters,
             callback=simple_callback,
         )
-    catch
-        res_fullbatch = solve(
-            opt_prob,
-            fullbatch_optimizer;
-            maxiters=fullbatch_maxiters ÷ 2,
-            callback=simple_callback,
-        )
-    finally
-        res_fullbatch = solve(
-            opt_prob,
-            fullbatch_optimizer;
-            maxiters=fullbatch_maxiters ÷ 20,
-            callback=simple_callback,
-        )
+        best_weights = copy(res_fullbatch.u)
+    catch err
+        @error err
     end
 
     final_loss =
-        loss_function(res_fullbatch.u, (target_points[1], target_tsteps, target_points))
+        loss_function(best_weights, (target_points[1], target_tsteps, target_points))
 
-    simple_callback((; u=res_fullbatch.u, iter=-1), final_loss)
+    simple_callback((; u=best_weights, iter=-1), final_loss)
 
-    dloss, closs = get_validation_losses((; u=res_fullbatch.u, iter=-1))
+    dloss, closs = get_validation_losses((; u=best_weights, iter=-1))
 
     add_data_row(
         progress_table,
@@ -597,8 +674,10 @@ function train_model(
     terminate_run(progress_table, true)
 
     force_plot = true
-    plotting_callback((u=res_fullbatch.u, iter=-1), final_loss)
+    plotting_callback((u=best_weights, iter=-1), final_loss)
 
-    θ = to_carray(res_fullbatch.u, psT, ps_axes)
+    Wandb.close(lg)
+
+    θ = to_carray(best_weights, psT, ps_axes)
     return θ
 end

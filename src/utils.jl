@@ -134,10 +134,8 @@ function CRC.rrule(::typeof(unique_points), sol::ODESolution; kwargs...)
                 ∂t_initial[idx] = Δt[i]
             end
         end
-        return (
-            NoTangent(),
-            SciMLBase.build_solution(sol.prob, sol.alg, ∂t_initial, ∂u_initial),
-        )
+        ∂sol = SciMLBase.build_solution(sol.prob, sol.alg, ∂t_initial, ∂u_initial)
+        return NoTangent(), ∂sol
     end
     return (res, t), ∇unique_points
 end
