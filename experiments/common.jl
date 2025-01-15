@@ -178,7 +178,7 @@ function train_model(
     minibatch_scheduler=CosAnneal(
         minibatch_optimizer.eta,
         minibatch_optimizer.eta / 10,
-        minibatch_epochs * 25,
+        minibatch_epochs * 30,
     ),
     fullbatch_optimizer=BFGS(;
         linesearch=LineSearches.HagerZhang(),
