@@ -4,3 +4,5 @@ data/
 *.jld2
 results/
 slurm_logs/
+.CondaPkg/
+wandb/

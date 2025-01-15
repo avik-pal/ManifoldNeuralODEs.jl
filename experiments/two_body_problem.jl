@@ -77,6 +77,12 @@ end
     gamma=0.05f0,
     ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false, verbose=false),
 )
+    wandb_run_name = "TBP_seed-$(seed)_kind-$(kind)_minibatch-$(minibatch_epochs)_\
+                      fullbatch-$(fullbatch_maxiters)_nhid-$(nhidden)_hdim-$(hidden_dims)"
+    if occursin("stabilized", kind)
+        wandb_run_name *= "_gamma-$(gamma)"
+    end
+
     base_model = Chain(
         Dense(4 => hidden_dims, gelu),
         [Dense(hidden_dims => hidden_dims, gelu) for _ = 1:(nhidden-1)]...,
@@ -132,6 +138,7 @@ end
         fullbatch_maxiters,
         expt_dir=joinpath(@__DIR__, "..", "results", "two_body_problem"),
         constraints=constraints,
-        gamma
+        gamma,
+        wandb_run_name,
     )
 end
