@@ -48,6 +48,10 @@ function SciMLBase.__solve(
         axpy!(-1, δλ, λ)
 
         fλ = f(λ)
+        if any(!isfinite, fλ) || any(!isfinite, λ)
+            internal_solve_failed = true
+            break
+        end
     end
 
     retcode = internal_solve_failed ? ReturnCode.ConvergenceFailure : ReturnCode.Success
@@ -96,6 +100,10 @@ function SciMLBase.__solve(
         axpy!(-1, δλ, λ)
 
         fλ = f(λ)
+        if any(!isfinite, fλ) || any(!isfinite, λ)
+            internal_solve_failed = true
+            break
+        end
     end
 
     retcode = internal_solve_failed ? ReturnCode.ConvergenceFailure : ReturnCode.Success
@@ -178,11 +186,21 @@ function SciMLSensitivity.SteadyStateAdjointProblem(
     if !needs_jac # Construct an operator and use Jacobian-Free Linear Solve
         error("iterative nonlinear solver not implemented yet")
     else
-        @. J = ifelse(isnan(J), false, J) # safeguard against NaNs
-        λ = BatchedOps.ldiv!!(
-            BatchedOps.lu!(BatchedOps.adjoint(J)),
-            reshape(dgdu_val, size(u0)),
-        )
+        # @. J = ifelse(isnan(J), false, J) # safeguard against NaNs
+        λ = try
+            BatchedOps.ldiv!!(
+                BatchedOps.lu!(BatchedOps.adjoint(J)),
+                reshape(dgdu_val, size(u0)),
+            )
+        catch err
+            display(y)
+            @show any(isnan, y)
+            display(J)
+            @show any(isnan, J)
+            display(sol.u)
+            @show any(isnan, sol.u)
+            rethrow()
+        end
     end
 
     _, pb_f = Zygote.pullback(@closure(p -> vec(f(y, p, nothing))), p)

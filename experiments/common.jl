@@ -50,7 +50,7 @@ function generate_training_data(
     ode_fn,
     initial_conditions,
     get_training_tspan,
-    constraints_jacobian,
+    constraints_jacobian=nothing,
     long_tspan,
     err_tol=1e-9,
     solver_traindata=nothing,

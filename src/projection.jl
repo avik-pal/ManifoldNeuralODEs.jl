@@ -113,6 +113,11 @@ function perform_single_factorize_manifold_projection!(
         proj.manifold_jacobian(u, t)
     end
 
+    if any(!isfinite, J)
+        SciMLBase.terminate!(integrator, ReturnCode.Unstable)
+        return
+    end
+
     us = prod(size(u)[1:(N-1)])
 
     uJ = vcat(BatchedOps.vec(u), BatchedOps.vec(J))
@@ -128,7 +133,7 @@ function perform_single_factorize_manifold_projection!(
         return proj.g(
             reshape(
                 u′ .+ BatchedOps.vec(
-                    batched_mul(  # views cause trouble with LV / Polyester
+                    batched_mul(
                         BatchedOps.adjoint(J′),
                         BatchedOps.reshape(λ, :, 1),
                     ),
