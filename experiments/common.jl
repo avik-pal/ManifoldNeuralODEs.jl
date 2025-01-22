@@ -1,5 +1,12 @@
 using OnlineStats,
-    ProgressTables, CSV, DataFrames, Printf, ComponentArrays, ManifoldNeuralODEs, Wandb
+    ProgressTables,
+    CSV,
+    DataFrames,
+    Printf,
+    ComponentArrays,
+    ManifoldNeuralODEs,
+    Wandb,
+    MLUtils
 
 function get_sensible_estimator(f::F, os) where {F}
     val = f(OnlineStats.value(os))
@@ -21,13 +28,13 @@ function ProgressTableWithCSVLogging(; header, log_dir::String, kwargs...)
 end
 
 function print_header(progress_table::ProgressTableWithCSVLogging)
-    initialize(progress_table.progress_table)
+    return initialize(progress_table.progress_table)
 end
 
 function add_data_row(progress_table::ProgressTableWithCSVLogging, row)
     next(progress_table.progress_table, row)
     flush(stdout)
-    push!(progress_table.dataframe, row)
+    return push!(progress_table.dataframe, row)
 end
 
 function terminate_run(progress_table::ProgressTableWithCSVLogging, write_csv=false)
@@ -41,6 +48,35 @@ end
 to_carray(ps::ComponentArray{T}, ::Type{T}, axes) where {T} = ps
 to_carray(ps::ComponentArray, ::Type{T}, axes) where {T} = T.(ps)
 to_carray(ps::AbstractArray, T::Type, axes) = to_carray(ComponentArray(ps, axes), T, axes)
+
+function convert_to_single_batch(u0s, ts, target_data)
+    dimlen = ndims(first(u0s))
+    batchsize = size(first(u0s), dimlen)
+    L = length(u0s)
+    u0s_split = Matrix{Any}(undef, L, batchsize)
+    ts_split = Matrix{Any}(undef, L, batchsize)
+    target_data_split = Matrix{Any}(undef, L, batchsize)
+    for idx in 1:L, b in 1:batchsize
+        u0s_split[idx, b] = u0s[idx][ntuple(Returns(Colon()), dimlen - 1)..., b:b]
+        ts_split[idx, b] = ts[idx]
+        target_data_split[idx, b] = [
+            td[ntuple(Returns(Colon()), dimlen - 1)..., b:b] for td in target_data[idx]
+        ]
+    end
+    return vec(u0s_split), vec(ts_split), vec(target_data_split)
+end
+
+struct ZippedDataset{A,B,C}
+    a::A
+    b::B
+    c::C
+end
+
+Base.length(zd::ZippedDataset) = length(zd.a)
+
+function Base.getindex(zd::ZippedDataset, i)
+    return (zd.a[i], zd.b[i], zd.c[i])
+end
 
 function generate_training_data(
     pname::String;
@@ -111,13 +147,7 @@ function generate_training_data(
     @printf "solving the problem\n"
 
     sol = solve(
-        prob,
-        solver_traindata;
-        callback,
-        abstol=1e-12,
-        reltol=1e-12,
-        saveat=Δt,
-        tstops=Δt,
+        prob, solver_traindata; callback, abstol=1e-12, reltol=1e-12, saveat=Δt, tstops=Δt
     )
 
     @printf "solving the problem completed!\n"
@@ -126,8 +156,7 @@ function generate_training_data(
 
     target_points, target_tsteps = ManifoldNeuralODEs.unique_points(sol; saveat=Δt)
     max_err = maximum(
-        Base.Fix1(maximum, abs),
-        constraints_corrected.(target_points, target_tsteps),
+        Base.Fix1(maximum, abs), constraints_corrected.(target_points, target_tsteps)
     )
     @printf "max_err: %g\n" max_err
 
@@ -137,20 +166,14 @@ function generate_training_data(
 
     prob = ODEProblem(ode_fn, u0, long_tspan, nothing)
     long_term_sol = solve(
-        prob,
-        solver_full;
-        callback,
-        abstol=1e-12,
-        reltol=1e-12,
-        saveat=0.01,
-        progress=true,
+        prob, solver_full; callback, abstol=1e-12, reltol=1e-12, saveat=0.01, progress=true
     )
 
-    target_points_gt, target_tsteps_gt =
-        ManifoldNeuralODEs.unique_points(long_term_sol; saveat=0.01)
+    target_points_gt, target_tsteps_gt = ManifoldNeuralODEs.unique_points(
+        long_term_sol; saveat=0.01
+    )
     max_err = maximum(
-        Base.Fix1(maximum, abs),
-        constraints_corrected.(target_points_gt, target_tsteps_gt),
+        Base.Fix1(maximum, abs), constraints_corrected.(target_points_gt, target_tsteps_gt)
     )
     @printf(
         "max_err of constraints for ground truth (%g, %g): %g\n",
@@ -175,14 +198,12 @@ function train_model(
     # Optimization
     minibatch_optimizer=Optimisers.Adam(0.001f0),
     minibatch_epochs=100,
+    eta_reduce_span=minibatch_epochs * 50,
     minibatch_scheduler=CosAnneal(
-        minibatch_optimizer.eta,
-        minibatch_optimizer.eta / 10,
-        minibatch_epochs * 50,
+        minibatch_optimizer.eta, minibatch_optimizer.eta / 10, eta_reduce_span
     ),
     fullbatch_optimizer=BFGS(;
-        linesearch=LineSearches.HagerZhang(),
-        initial_stepnorm=0.01f0,
+        linesearch=LineSearches.HagerZhang(), initial_stepnorm=0.01f0
     ),
     fullbatch_maxiters=2000,
     top_level=true,
@@ -202,6 +223,7 @@ function train_model(
     constraints=nothing,
     wandb_run_name::String,
     test_maxiters=nothing,
+    split_into_single_batch=false,
 )
     if pretrain_node !== nothing
         @printf "Pretraining the model first...\n"
@@ -227,6 +249,7 @@ function train_model(
             wandb_run_name,
             only_minibatch=true,
             top_level=false,
+            split_into_single_batch,
         )
         @printf "Pretraining completed!\n"
         minibatch_epochs = minibatch_epochs - minibatch_epochs ÷ 2
@@ -274,12 +297,16 @@ function train_model(
     target_tsteps = Float32.(target_tsteps)
 
     u0_data, ts_data, target_data = ManifoldNeuralODEs.split_data_into_overlapping_batches(
-        target_points,
-        target_tsteps,
-        time_length_each,
-        tjump,
+        target_points, target_tsteps, time_length_each, tjump
     )
-    device_iterator = DeviceIterator(cpu_device(), zip(u0_data, ts_data, target_data))
+    if split_into_single_batch
+        u0_data, ts_data, target_data = convert_to_single_batch(
+            u0_data, ts_data, target_data
+        )
+    end
+    device_iterator = DeviceIterator(
+        cpu_device(), shuffleobs(ZippedDataset(u0_data, ts_data, target_data))
+    )
 
     if test_maxiters !== nothing
         node_testing = @set node.kwargs = (node.kwargs..., maxiters=test_maxiters)
@@ -310,9 +337,7 @@ function train_model(
     end
     function data_loss(pred, targets)
         return ManifoldNeuralODEs.compute_mse_loss(
-            pred.u,
-            targets;
-            extra_weight_on_last=10.0f0,
+            pred.u, targets; extra_weight_on_last=10.0f0
         )
     end
 
@@ -384,7 +409,7 @@ function train_model(
             if (mod1(opt_state.iter, plot_every) == 1 && opt_state.iter > 100) || force_plot
                 θ = to_carray(opt_state.u, psT, ps_axes)
                 pred_traj = first(
-                    model_testing((target_points[1], long_tsteps), θ, Lux.testmode(st)),
+                    model_testing((target_points[1], long_tsteps), θ, Lux.testmode(st))
                 )
                 fig = plot_trajectory(
                     long_tsteps,
@@ -416,7 +441,7 @@ function train_model(
         (opt_state,) -> begin
             θ = to_carray(opt_state.u, psT, ps_axes)
             pred_traj = first(
-                model_testing((target_points[1], long_tsteps), θ, Lux.testmode(st)),
+                model_testing((target_points[1], long_tsteps), θ, Lux.testmode(st))
             )
             pred = pred_traj(long_tsteps)
             closs = constraints_loss(pred, long_tsteps)
@@ -465,6 +490,10 @@ function train_model(
                     dloss, closs = Inf, Inf
                 end
 
+                loss > 1e4 && (loss = Inf)
+                loss_mean > 1e4 && (loss_mean = Inf)
+                loss_std > 1e4 && (loss_std = Inf)
+
                 add_data_row(
                     progress_table,
                     [
@@ -485,8 +514,7 @@ function train_model(
             wandb_iteration += 1
             wandb_log["iteration"] = wandb_iteration
 
-            fname =
-                plotting_callback(opt_state, get_sensible_estimator(mean, running_loss))
+            fname = plotting_callback(opt_state, get_sensible_estimator(mean, running_loss))
 
             fname !== nothing && (wandb_log["plot"] = Wandb.Image(fname))
             Wandb.log(lg, wandb_log)
@@ -502,21 +530,18 @@ function train_model(
     phase = "minibatch"
 
     res_minibatch = solve(
-        opt_prob,
-        minibatch_optimizer;
-        epochs=minibatch_epochs,
-        callback=simple_callback,
+        opt_prob, minibatch_optimizer; epochs=minibatch_epochs, callback=simple_callback
     )
 
-    final_loss =
-        loss_function(res_minibatch.u, (target_points[1], target_tsteps, target_points))
+    final_loss = loss_function(
+        res_minibatch.u, (target_points[1], target_tsteps, target_points)
+    )
     simple_callback((; u=res_minibatch.u, iter=-1), final_loss)
 
     dloss, closs = get_validation_losses((; u=res_minibatch.u, iter=-1))
 
     add_data_row(
-        progress_table,
-        ["Minibatch Training", -1, -1, 0.0, 0.0, -1, -1, -1, dloss, closs],
+        progress_table, ["Minibatch Training", -1, -1, 0.0, 0.0, -1, -1, -1, dloss, closs]
     )
 
     if only_minibatch
@@ -544,8 +569,8 @@ function train_model(
             fit!(running_loss, loss)
 
             if minibatch_scheduler !== nothing &&
-               hasfield(typeof(opt_state), :original) &&
-               phase == "I"
+                hasfield(typeof(opt_state), :original) &&
+                phase == "I"
                 eta = minibatch_scheduler(opt_state.iter)
                 Optimisers.adjust!(opt_state.original, eta)
             end
@@ -592,8 +617,7 @@ function train_model(
             wandb_iteration += 1
             wandb_log["iteration"] = wandb_iteration
 
-            fname =
-                plotting_callback(opt_state, get_sensible_estimator(mean, running_loss))
+            fname = plotting_callback(opt_state, get_sensible_estimator(mean, running_loss))
 
             fname !== nothing && (wandb_log["plot"] = Wandb.Image(fname))
             Wandb.log(lg, wandb_log)
@@ -609,9 +633,7 @@ function train_model(
     print_header(progress_table)
 
     opt_prob = OptimizationProblem(
-        opt_func,
-        res_minibatch.u,
-        (target_points[1], target_tsteps, target_points),
+        opt_func, res_minibatch.u, (target_points[1], target_tsteps, target_points)
     )
     res_fullbatch = solve(
         opt_prob,
@@ -620,8 +642,9 @@ function train_model(
         callback=simple_callback,
     )
 
-    loss_after_fullbatch1 =
-        loss_function(res_fullbatch.u, (target_points[1], target_tsteps, target_points))
+    loss_after_fullbatch1 = loss_function(
+        res_fullbatch.u, (target_points[1], target_tsteps, target_points)
+    )
     force_plot = true
     plotting_callback((u=res_fullbatch.u, iter=-1), loss_after_fullbatch1)
     force_plot = false
@@ -646,8 +669,9 @@ function train_model(
     terminate_run(progress_table, no_l_bfgs)
     if no_l_bfgs
         force_plot = true
-        final_loss =
-            loss_function(best_weights, (target_points[1], target_tsteps, target_points))
+        final_loss = loss_function(
+            best_weights, (target_points[1], target_tsteps, target_points)
+        )
         plotting_callback((u=best_weights, iter=-1), final_loss)
 
         Wandb.close(lg)
@@ -663,14 +687,13 @@ function train_model(
     print_every = 5
 
     opt_prob = OptimizationProblem(
-        opt_func,
-        res_fullbatch.u,
-        (target_points[1], target_tsteps, target_points),
+        opt_func, res_fullbatch.u, (target_points[1], target_tsteps, target_points)
     )
 
     if fullbatch_optimizer isa StochasticLBFGS && fullbatch_optimizer.f === identity
-        @set! fullbatch_optimizer.f =
-            Base.Fix2(loss_function, (target_points[1], target_tsteps, target_points))
+        @set! fullbatch_optimizer.f = Base.Fix2(
+            loss_function, (target_points[1], target_tsteps, target_points)
+        )
     end
 
     try
@@ -685,8 +708,9 @@ function train_model(
         @error err
     end
 
-    final_loss =
-        loss_function(best_weights, (target_points[1], target_tsteps, target_points))
+    final_loss = loss_function(
+        best_weights, (target_points[1], target_tsteps, target_points)
+    )
 
     simple_callback((; u=best_weights, iter=-1), final_loss)
 

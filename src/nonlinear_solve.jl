@@ -103,7 +103,12 @@ function SciMLBase.__solve(
         end
 
         J = batched_jacobian(f, alg.jacobian_ad, λ)
-        J_fact = BatchedOps.factorize(J)
+        J_fact = try
+            BatchedOps.factorize(J)
+        catch
+            internal_solve_failed = true
+            break
+        end
         δλ = BatchedOps.ldiv!!(J_fact, fλ)
         copyto!(λ_old, λ)
         axpy!(-1, δλ, λ)
@@ -207,13 +212,6 @@ function SciMLSensitivity.SteadyStateAdjointProblem(
                 reshape(dgdu_val, size(u0)),
             )
         catch err
-            display(y)
-            @show any(isnan, y)
-            display(J)
-            @show any(isnan, J)
-            display(sol.u)
-            @show any(isnan, sol.u)
-            rethrow()
             @error "Failed to solve the linear system. Returning a dummy solution." err
             tmp = similar(res)
             fill!(tmp, -1)
@@ -221,7 +219,7 @@ function SciMLSensitivity.SteadyStateAdjointProblem(
         end
     end
 
-    ∂p = only(pb_f(λ))
+    ∂p = only(pb_f(reshape(λ, size(res))))
 
     ∂p === nothing &&
         !sensealg.autojacvec.allow_nothing &&

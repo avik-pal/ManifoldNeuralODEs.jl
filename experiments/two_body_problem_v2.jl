@@ -9,7 +9,7 @@ using ManifoldNeuralODEs,
 using Optimization,
     OptimizationOptimJL, OptimizationOptimisers, LineSearches, ParameterSchedulers
 using OnlineStats, Printf, Statistics, ProgressTables, Setfield
-using JLD2
+using JLD2, Zygote
 
 using Comonicon: @main
 
@@ -21,7 +21,7 @@ using Comonicon: @main
 function initial_conditions(rng::AbstractRNG, ::Type{T}, N::Int) where {T}
     r0 = rand(rng, T, N) .+ T(0.5)
     θ0 = rand(rng, T, N) .* T(2π) .- T(π)
-    v0 = rand(rng, T, N) .* T(0.3) .+ T(0.7) .* (T(0.5) ./ r0 .^ T(0.5))
+    v0 = (rand(rng, T, N) .* T(0.3) .+ T(0.7)) .* (T(0.5) ./ sqrt.(r0))
     x0 = r0 .* cos.(θ0)
     y0 = r0 .* sin.(θ0)
     vx0 = -v0 .* sin.(θ0)
@@ -59,6 +59,7 @@ function constraints(u::AbstractMatrix{T}, t) where {T}
 end
 
 function constraints_jacobian(u::AbstractMatrix{T}, t) where {T}
+    @show t
     # Get batch size
     batch_size = size(u, 2)
 
@@ -124,7 +125,7 @@ function constraints_jacobian(u::AbstractMatrix{T}, t) where {T}
     return ArrayInterface.aos_to_soa(vcat(J_energy, J_xmom, J_ymom, J_angular_mom))
 end
 
-function generate_training_data_tbp_v2(; N::Int=4, T::Type{<:AbstractFloat}=Float64)
+function generate_training_data_tbp_v2(; N::Int=32, T::Type{<:AbstractFloat}=Float64)
     return generate_training_data(
         "two_body_problem_v2";
         N,
@@ -132,9 +133,9 @@ function generate_training_data_tbp_v2(; N::Int=4, T::Type{<:AbstractFloat}=Floa
         constraints,
         ode_fn=two_body_problem,
         initial_conditions,
-        get_training_tspan=u0 -> (0.0f0, eltype(u0)(6.38319 * 4)),
+        get_training_tspan=u0 -> (0.0f0, eltype(u0)(6.38319 * 2)),
         constraints_jacobian,
-        long_tspan=(0.0f0, 250.0f0),
+        long_tspan=(0.0f0, 100.0f0),
         err_tol=1e-6,
     )
 end
@@ -142,14 +143,16 @@ end
 @main function main(
     kind::String="projected";
     seed::Int=1234,
-    minibatch_epochs::Int=100,
+    minibatch_epochs::Int=10,
     fullbatch_maxiters::Int=250,
     # Model options
-    nhidden::Int=6,
+    nhidden::Int=3,
     hidden_dims::Int=128,
     solver=Tsit5(),
     gamma=0.05f0,
-    ode_solver_options=(; abstol=1e-5, reltol=1e-5, save_everystep=false, verbose=false),
+    ode_solver_options=(;
+        abstol=1e-5, reltol=1e-3, save_everystep=false, dt=0.001f0, verbose=false
+    ),
 )
     wandb_run_name = "TBPV2_seed-$(seed)_kind-$(kind)_minibatch-$(minibatch_epochs)_\
                       fullbatch-$(fullbatch_maxiters)_nhid-$(nhidden)_hdim-$(hidden_dims)"
@@ -158,8 +161,8 @@ end
     end
 
     base_model = Chain(
-        Dense(8 => hidden_dims, tanh),
-        [Dense(hidden_dims => hidden_dims, tanh) for _ in 1:(nhidden - 1)]...,
+        Dense(8 => hidden_dims, gelu),
+        [Dense(hidden_dims => hidden_dims, gelu) for _ in 1:(nhidden - 1)]...,
         Dense(hidden_dims => 4),
     )
     second_order_model = SecondOrderDynamics(base_model)
@@ -180,9 +183,9 @@ end
             constraints,
             extrema(target_tsteps),
             solver;
-            manifold_jacobian=constraints_jacobian,
+            # manifold_jacobian=constraints_jacobian,
             jacobian_ad=AutoForwardDiff(),
-            projection_kwargs=(; abstol=1e-6, single_factorize=true),
+            projection_kwargs=(; abstol=1e-3, single_factorize=false),
             ode_solver_options...,
         )
     elseif kind == "stabilized"
@@ -192,7 +195,7 @@ end
             gamma,
             extrema(target_tsteps),
             solver;
-            manifold_jacobian=constraints_jacobian,
+            # manifold_jacobian=constraints_jacobian,
             jacobian_ad=AutoForwardDiff(),
             ode_solver_options...,
         )
@@ -200,17 +203,25 @@ end
         error("Unknown kind of model: $(kind)")
     end
 
-    return train_model(
-        Symbol(kind),
-        (target_points, target_tsteps, target_points_gt, target_tsteps_gt),
-        node;
-        seed,
-        minibatch_epochs,
-        fullbatch_maxiters,
-        expt_dir=joinpath(@__DIR__, "..", "results", "two_body_problem_v2"),
-        constraints=constraints,
-        gamma,
-        wandb_run_name,
-        pretrain_node,
-    )
+    try
+        return train_model(
+            Symbol(kind),
+            (target_points, target_tsteps, target_points_gt, target_tsteps_gt),
+            node;
+            seed,
+            minibatch_epochs,
+            fullbatch_maxiters,
+            expt_dir=joinpath(@__DIR__, "..", "results", "two_body_problem_v2"),
+            constraints=constraints,
+            gamma,
+            wandb_run_name,
+            pretrain_node,
+            minibatch_optimizer=Optimisers.Adam(0.003f0),
+            split_into_single_batch=true,
+            eta_reduce_span=10000,
+        )
+    catch err
+        Wandb.close(WandbLogger(; project="ManifoldNeuralODEs", name=wandb_run_name))
+        rethrow(err)
+    end
 end
