@@ -178,7 +178,7 @@ function train_model(
     minibatch_scheduler=CosAnneal(
         minibatch_optimizer.eta,
         minibatch_optimizer.eta / 10,
-        minibatch_epochs * 30,
+        minibatch_epochs * 50,
     ),
     fullbatch_optimizer=BFGS(;
         linesearch=LineSearches.HagerZhang(),
@@ -201,6 +201,7 @@ function train_model(
     expt_dir,
     constraints=nothing,
     wandb_run_name::String,
+    test_maxiters=nothing,
 )
     if pretrain_node !== nothing
         @printf "Pretraining the model first...\n"
@@ -280,7 +281,12 @@ function train_model(
     )
     device_iterator = DeviceIterator(cpu_device(), zip(u0_data, ts_data, target_data))
 
-    model_testing = ArbitraryTimeNeuralODE(node)
+    if test_maxiters !== nothing
+        node_testing = @set node.kwargs = (node.kwargs..., maxiters=test_maxiters)
+    else
+        node_testing = node
+    end
+    model_testing = ArbitraryTimeNeuralODE(node_testing)
 
     @set! node.kwargs = (node.kwargs..., maxiters=250)
     model = ArbitraryTimeNeuralODE(node)
