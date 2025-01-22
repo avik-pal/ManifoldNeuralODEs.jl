@@ -28,6 +28,7 @@ function SciMLBase.__solve(
     @assert !SciMLBase.isinplace(prob) "`SingleFactorizeBatchedNewtonRaphson` does not \
                                         support inplace problems."
     λ = copy(prob.u0)
+    λ_old = copy(prob.u0)
     J = alg.approximate_jacobian(λ, prob.p)
 
     f = Base.Fix2(prob.f, prob.p)
@@ -35,6 +36,7 @@ function SciMLBase.__solve(
 
     internal_solve_failed = true
     fλ = f(λ)
+    fλ_old = copy(fλ)
 
     iters = 0
     for _ = 1:maxiters
@@ -45,11 +47,15 @@ function SciMLBase.__solve(
         end
 
         δλ = BatchedOps.ldiv!!(J_fact, fλ)
+        copyto!(λ_old, λ)
         axpy!(-1, δλ, λ)
 
+        copyto!(fλ_old, fλ)
         fλ = f(λ)
         if any(!isfinite, fλ) || any(!isfinite, λ)
             internal_solve_failed = true
+            λ = λ_old
+            fλ = fλ_old
             break
         end
     end
@@ -81,10 +87,12 @@ function SciMLBase.__solve(
                                         problems."
 
     λ = copy(prob.u0)
+    λ_old = copy(prob.u0)
     f = Base.Fix2(prob.f, prob.p)
 
     internal_solve_failed = true
     fλ = f(λ)
+    fλ_old = copy(fλ)
 
     iters = 0
     for _ = 1:maxiters
@@ -97,11 +105,15 @@ function SciMLBase.__solve(
         J = batched_jacobian(f, alg.jacobian_ad, λ)
         J_fact = BatchedOps.factorize(J)
         δλ = BatchedOps.ldiv!!(J_fact, fλ)
+        copyto!(λ_old, λ)
         axpy!(-1, δλ, λ)
 
+        copyto!(fλ_old, fλ)
         fλ = f(λ)
         if any(!isfinite, fλ) || any(!isfinite, λ)
             internal_solve_failed = true
+            λ = λ_old
+            fλ = fλ_old
             break
         end
     end
@@ -183,12 +195,14 @@ function SciMLSensitivity.SteadyStateAdjointProblem(
         error("Not implemented yet")
     end
 
+    res, pb_f = Zygote.pullback(@closure(p -> vec(f(y, p, nothing))), p)
+
     if !needs_jac # Construct an operator and use Jacobian-Free Linear Solve
         error("iterative nonlinear solver not implemented yet")
     else
         # @. J = ifelse(isnan(J), false, J) # safeguard against NaNs
         λ = try
-            BatchedOps.ldiv!!(
+            -BatchedOps.ldiv!!(
                 BatchedOps.lu!(BatchedOps.adjoint(J)),
                 reshape(dgdu_val, size(u0)),
             )
@@ -200,10 +214,13 @@ function SciMLSensitivity.SteadyStateAdjointProblem(
             display(sol.u)
             @show any(isnan, sol.u)
             rethrow()
+            @error "Failed to solve the linear system. Returning a dummy solution." err
+            tmp = similar(res)
+            fill!(tmp, -1)
+            tmp
         end
     end
 
-    _, pb_f = Zygote.pullback(@closure(p -> vec(f(y, p, nothing))), p)
     ∂p = only(pb_f(λ))
 
     ∂p === nothing &&
@@ -213,7 +230,6 @@ function SciMLSensitivity.SteadyStateAdjointProblem(
     if g !== nothing || dgdp !== nothing
         error("Not implemented yet")
     else
-        SciMLSensitivity.recursive_neg!(∂p)
         return ∂p
     end
 end
