@@ -16,7 +16,7 @@ end
 
 function update_ts(node::AbstractNeuralODE, ts)
     @set! node.tspan = (ts[1], ts[end])
-    @set! node.kwargs = (; node.kwargs..., saveat=ts)
+    @set! node.kwargs = (; node.kwargs..., saveat=ts, tstops=ts)
     return node
 end
 
