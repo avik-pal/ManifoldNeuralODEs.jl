@@ -68,9 +68,9 @@ end
     hidden_dims::Int=32,
     solver=Tsit5(),
     gamma=0.05f0,
-    ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false, verbose=false),
+    ode_solver_options=(; abstol=1e-3, reltol=1e-3, save_everystep=false, verbose=false),
 )
-    wandb_run_name = "TBP_seed-$(seed)_kind-$(kind)_minibatch-$(minibatch_epochs)_\
+    wandb_run_name = "NlSpring_seed-$(seed)_kind-$(kind)_minibatch-$(minibatch_epochs)_\
                       fullbatch-$(fullbatch_maxiters)_nhid-$(nhidden)_hdim-$(hidden_dims)"
     if occursin("stabilized", kind)
         wandb_run_name *= "_gamma-$(gamma)"
@@ -100,7 +100,7 @@ end
             solver;
             # manifold_jacobian=constraints_jacobian,
             jacobian_ad=AutoForwardDiff(),
-            projection_kwargs=(; abstol=1e-6, single_factorize=false),
+            projection_kwargs=(; abstol=1e-4, single_factorize=false),
             ode_solver_options...,
         )
     elseif kind == "stabilized"
@@ -110,7 +110,7 @@ end
             gamma,
             extrema(target_tsteps),
             solver;
-            manifold_jacobian=constraints_jacobian,
+            # manifold_jacobian=constraints_jacobian,
             jacobian_ad=AutoForwardDiff(),
             ode_solver_options...,
         )
