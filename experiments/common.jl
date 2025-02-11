@@ -91,6 +91,7 @@ function generate_training_data(
     err_tol=1e-9,
     solver_traindata=nothing,
     solver_full=Rodas5(),
+    long_sol_kwargs=(; abstol=1e-12, reltol=1e-12),
 )
     @printf "setting up the %s dataset\n" pname
 
@@ -104,7 +105,7 @@ function generate_training_data(
             target_tsteps_gt = load(filepath, "target_tsteps_gt")
 
             u0 = target_points[1]
-            init_g = constraints(u0, nothing)
+            init_g = constraints(u0, T(0.0))
             constraints_corrected = (u, t) -> constraints(u, t) .- init_g
             max_err = maximum(
                 Base.Fix1(maximum, abs),
@@ -133,7 +134,7 @@ function generate_training_data(
 
     @printf "tspan: (%g, %g)\n" tspan[1] tspan[2]
 
-    init_g = constraints(u0, nothing)
+    init_g = constraints(u0, T(0.0))
     constraints_corrected = (u, t) -> constraints(u, t) .- init_g
     callback = ManifoldProjection(
         constraints_corrected;
@@ -166,7 +167,7 @@ function generate_training_data(
 
     prob = ODEProblem(ode_fn, u0, long_tspan, nothing)
     long_term_sol = solve(
-        prob, solver_full; callback, abstol=1e-12, reltol=1e-12, saveat=0.01, progress=true
+        prob, solver_full; callback, saveat=0.01, progress=true, long_sol_kwargs...
     )
 
     target_points_gt, target_tsteps_gt = ManifoldNeuralODEs.unique_points(
