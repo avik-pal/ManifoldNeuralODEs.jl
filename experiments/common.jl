@@ -228,7 +228,7 @@ function train_model(
 )
     if pretrain_node !== nothing
         @printf "Pretraining the model first...\n"
-        ps_pretrained = train_model(
+        _, ps_pretrained = train_model(
             kind,
             (target_points, target_tsteps, target_points_gt, target_tsteps_gt),
             pretrain_node;
@@ -385,7 +385,7 @@ function train_model(
                 st_ckpt = smodel.st
 
                 current_model_path = joinpath(expt_dir, "model_$(opt_state.iter).jld2")
-                @save current_model_path ps_ckpt st_ckpt
+                jldsave(current_model_path; ps_ckpt, st_ckpt)
 
                 push!(all_ckpts, current_model_path)
                 while (length(all_ckpts) > max_checkpoints)
@@ -394,8 +394,7 @@ function train_model(
 
                 if loss < best_loss
                     best_loss = loss
-                    best_model_path = joinpath(expt_dir, "model_best.jld2")
-                    @save best_model_path ps_ckpt st_ckpt
+                    jldsave(joinpath(expt_dir, "model_best.jld2"); ps_ckpt, st_ckpt)
                 end
             end
 
@@ -552,7 +551,7 @@ function train_model(
         else
             terminate_run(progress_table, false)
         end
-        return res_minibatch.u
+        return smodel, res_minibatch.u
     end
     terminate_run(progress_table, false)
 
@@ -728,5 +727,31 @@ function train_model(
 
     Wandb.close(lg)
 
-    return to_carray(best_weights, psT, ps_axes)
+    return smodel, to_carray(best_weights, psT, ps_axes)
+end
+
+function plot_streamplot!(ax, fn, x_interval, y_interval; kwargs...)
+    ode_solution(x, y) = Point2f(fn([x, y])...)
+    streamplot!(
+        ax,
+        ode_solution,
+        x_interval,
+        y_interval;
+        colormap=Reverse(:plasma),
+        gridsize=(32, 32),
+        arrow_size=10,
+        kwargs...,
+    )
+    return
+end
+
+function plot_streamplots(
+    fn_list, title_list, x_interval, y_interval; baseline_fig_size=(300, 300), kwargs...
+)
+    fig = Figure(; size=(baseline_fig_size[1] * length(fn_list), baseline_fig_size[2]))
+    for (i, (fn, title)) in enumerate(zip(fn_list, title_list))
+        ax = CairoMakie.Axis(fig[1, i]; title)
+        plot_streamplot!(ax, fn, x_interval, y_interval; kwargs...)
+    end
+    return fig
 end
