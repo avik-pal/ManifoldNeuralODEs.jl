@@ -9,7 +9,7 @@ using ManifoldNeuralODEs,
 using Optimization,
     OptimizationOptimJL, OptimizationOptimisers, LineSearches, ParameterSchedulers, NaNMath
 using OnlineStats, Printf, Statistics, ProgressTables, Setfield
-using JLD2
+using JLD2, BenchmarkTools, RollingFunctions
 
 using Comonicon: @main
 
@@ -59,7 +59,7 @@ function generate_training_data_lv(; N::Int=64, T::Type{<:AbstractFloat}=Float64
     )
 end
 
-@main function main(
+function main(
     kind::String="projected";
     seed::Int=1234,
     minibatch_epochs::Int=500,
@@ -79,15 +79,15 @@ end
 
     base_model = Chain(
         Dense(2 => hidden_dims, tanh),
-        [Dense(hidden_dims => hidden_dims, tanh) for _ = 1:(nhidden-1)]...,
+        [Dense(hidden_dims => hidden_dims, tanh) for _ in 1:(nhidden - 1)]...,
         Dense(hidden_dims => 2),
     )
 
+    original_kind = kind
     constraints_in_loss = startswith(string(kind), "soft_constraints")
-    kind = constraints_in_loss ? Symbol(string(kind)[18:end]) : kind
+    kind = constraints_in_loss ? string(kind)[(length("soft_constraints") + 2):end] : kind
 
-    (target_points, target_tsteps, target_points_gt, target_tsteps_gt) =
-        generate_training_data_lv()
+    (target_points, target_tsteps, target_points_gt, target_tsteps_gt) = generate_training_data_lv()
 
     node = NeuralODE(base_model, extrema(target_tsteps), solver; ode_solver_options...)
     if kind == "vanilla"
@@ -122,7 +122,7 @@ end
     end
 
     return train_model(
-        Symbol(kind),
+        Symbol(original_kind),
         (target_points, target_tsteps, target_points_gt, target_tsteps_gt),
         node;
         seed,
@@ -137,3 +137,234 @@ end
         only_minibatch=true,
     )
 end
+
+model_vanilla, ps_vanilla = main("vanilla")
+# model_soft_constraints_vanilla, ps_soft_constraints_vanilla = main(
+#     "soft_constraints_vanilla"
+# ) # Fails due to NaN in the loss
+model_projected, ps_projected = main("projected")
+model_stabilized, ps_stabilized = main("stabilized")
+
+u0 = initial_conditions(StableRNG(2), Float64, 4)
+ts = 0.0f0:0.1f0:1000.0f0
+
+prob = ODEProblem(lotka_volterra, u0, (first(ts), last(ts)), nothing)
+constraints_corrected = (u, t) -> constraints(u, t) .- constraints(u0, 0.0)
+gt_predictions =
+    solve(
+        prob,
+        Vern9();
+        abstol=1e-9,
+        reltol=1e-9,
+        callback=SimpleManifoldProjection(
+            constraints_corrected; save=false, constraints_jacobian
+        ),
+        saveat=step(ts),
+    ).u
+
+model_vanilla2 = @set model_vanilla.model.node.kwargs = (;
+    model_vanilla.model.node.kwargs..., maxiters=100000
+)
+vanilla_predictions = model_vanilla2((u0, ts), ps_vanilla).u;
+
+# 123.729 ms (2090130 allocations: 212.92 MiB)
+@btime $model_vanilla2(($u0, $ts), $ps_vanilla);
+
+model_projected2 = @set model_projected.model.node.kwargs = (;
+    model_projected.model.node.kwargs..., maxiters=100000
+)
+projected_predictions = model_projected2((u0, ts), ps_projected).u;
+
+# 246.081 ms (4320184 allocations: 377.50 MiB)
+@btime $model_projected2(($u0, $ts), $ps_projected);
+
+model_stabilized2 = @set model_stabilized.model.node.kwargs = (;
+    model_stabilized.model.node.kwargs..., maxiters=100000
+)
+stabilized_predictions = model_stabilized2((u0, ts), ps_stabilized).u;
+
+# 505.888 ms (3590409 allocations: 304.49 MiB)
+@btime $model_stabilized2(($u0, $ts), $ps_stabilized);
+
+function plot_predator_prey!(ax, predictions, colors)
+    predictions = stack(predictions)
+    for i in axes(predictions, 2)
+        color = colors[i]
+        lines!(ax, predictions[1, i, :], predictions[2, i, :]; color, linewidth=2)
+    end
+    return nothing
+end
+
+begin
+    fig = Figure(; size=(500 * 2, 500 * 2))
+    colors = cgrad(:seaborn_bright, size(u0, 2); categorical=true)
+
+    ax_kwargs = (;
+        titlesize=22,
+        titlegap=10,
+        xticksize=20,
+        yticksize=20,
+        xticklabelsize=20,
+        yticklabelsize=20,
+        xtickwidth=2.5,
+        ytickwidth=2.5,
+        spinewidth=2.5,
+        xlabelsize=22,
+        ylabelsize=22,
+    )
+
+    ax = CairoMakie.Axis(fig[1, 1]; title="Ground Truth", ylabel="Predator", ax_kwargs...)
+    hidexdecorations!(ax; grid=false)
+    plot_predator_prey!(ax, gt_predictions, colors)
+
+    ax = CairoMakie.Axis(fig[1, 2]; title="Vanilla Neural ODE", ax_kwargs...)
+    hidedecorations!(ax; grid=false)
+    plot_predator_prey!(ax, vanilla_predictions, colors)
+
+    ax = CairoMakie.Axis(
+        fig[2, 1];
+        title="Projected Neural ODE (Ours)",
+        ylabel="Predator",
+        xlabel="Prey",
+        ax_kwargs...,
+    )
+    plot_predator_prey!(ax, projected_predictions, colors)
+
+    ax = CairoMakie.Axis(
+        fig[2, 2]; title="Stabilized Neural ODE", xlabel="Prey", ax_kwargs...
+    )
+    hideydecorations!(ax; grid=false)
+    plot_predator_prey!(ax, stabilized_predictions, colors)
+
+    fig
+end
+
+save(joinpath(@__DIR__, "..", "results", "lotka_volterra", "trajectories.pdf"), fig)
+
+begin
+    fig = Figure(; size=(500 * 4, 500))
+    colors = cgrad(:seaborn_bright, size(u0, 2); categorical=true)
+
+    ax_kwargs = (;
+        titlesize=22,
+        titlegap=10,
+        xticksize=20,
+        yticksize=20,
+        xticklabelsize=20,
+        yticklabelsize=20,
+        xtickwidth=2.5,
+        ytickwidth=2.5,
+        spinewidth=2.5,
+        xlabelsize=22,
+        ylabelsize=22,
+    )
+
+    ax = CairoMakie.Axis(
+        fig[1, 1]; title="Ground Truth", ylabel="Predator", xlabel="Prey", ax_kwargs...
+    )
+    plot_predator_prey!(ax, gt_predictions, colors)
+
+    ax = CairoMakie.Axis(fig[1, 2]; title="Vanilla Neural ODE", xlabel="Prey", ax_kwargs...)
+    hideydecorations!(ax; grid=false)
+    plot_predator_prey!(ax, vanilla_predictions, colors)
+
+    ax = CairoMakie.Axis(
+        fig[1, 3]; title="Stabilized Neural ODE", xlabel="Prey", ax_kwargs...
+    )
+    hideydecorations!(ax; grid=false)
+    plot_predator_prey!(ax, stabilized_predictions, colors)
+
+    ax = CairoMakie.Axis(
+        fig[1, 4];
+        title="Projected Neural ODE (Ours)",
+        ylabel="Predator",
+        xlabel="Prey",
+        ax_kwargs...,
+    )
+    hideydecorations!(ax; grid=false)
+    plot_predator_prey!(ax, projected_predictions, colors)
+
+    fig
+end
+
+save(
+    joinpath(@__DIR__, "..", "results", "lotka_volterra", "trajectories_single_row.pdf"),
+    fig,
+)
+
+# Metrics
+function error_norm_slice(x, y)
+    return mean(abs, (x .- y) ./ y)
+end
+
+errors_vanilla = error_norm_slice.(vanilla_predictions, gt_predictions)
+errors_projected = error_norm_slice.(projected_predictions, gt_predictions)
+errors_stabilized = error_norm_slice.(stabilized_predictions, gt_predictions)
+
+constraints_error_vanilla = mean.(abs2, constraints_corrected.(vanilla_predictions, ts))
+constraints_error_projected = mean.(abs2, constraints_corrected.(projected_predictions, ts))
+constraints_error_stabilized =
+    mean.(abs2, constraints_corrected.(stabilized_predictions, ts))
+
+begin
+    fig = Figure(; size=(1000, 500))
+    colors = cgrad(:seaborn_bright, 3; categorical=true)
+    W = 250
+
+    ax = CairoMakie.Axis(
+        fig[1, 1]; xlabel="Time", ylabel="Relative Abs. Error", title="States", ax_kwargs...
+    )
+    l3 = lines!(ax, ts, runmean(errors_projected, W); color=colors[1], linewidth=2)
+    l1 = lines!(ax, ts, runmean(errors_vanilla, W); color=colors[2], linewidth=2)
+    l2 = lines!(ax, ts, runmean(errors_stabilized, W); color=colors[3], linewidth=2)
+    axislegend(
+        ax,
+        [l1, l2, l3],
+        ["Vanilla Neural ODE", "Stabilized Neural ODE", "Projected Neural ODE (Ours)"];
+        position=:rb,
+    )
+
+    ax = CairoMakie.Axis(
+        fig[1, 2];
+        xlabel="Time",
+        ylabel="Abs. Error (Log Scale)",
+        yscale=log10,
+        title="Constraints",
+        yaxisposition=:right,
+        ax_kwargs...,
+    )
+    l1 = lines!(
+        ax,
+        ts[2:end],
+        runmean(constraints_error_vanilla, W)[2:end];
+        color=colors[2],
+        linewidth=2,
+    )
+    l2 = lines!(
+        ax,
+        ts[2:end],
+        runmean(constraints_error_stabilized, W)[2:end];
+        color=colors[3],
+        linewidth=2,
+    )
+    l3 = lines!(
+        ax,
+        ts[2:end],
+        runmean(constraints_error_projected, W)[2:end];
+        color=colors[1],
+        linewidth=2,
+    )
+    # axislegend(
+    #     ax,
+    #     [l1, l2, l3],
+    #     ["Vanilla Neural ODE", "Stabilized Neural ODE", "Projected Neural ODE (Ours)"];
+    #     position=:rb,
+    # )
+
+    fig
+end
+
+save(
+    joinpath(@__DIR__, "..", "results", "lotka_volterra", "relative_error_plots.pdf"),
+    fig,
+)
