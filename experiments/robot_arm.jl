@@ -92,7 +92,8 @@ function (m::RobotArmModel)(x::ManifoldNeuralODEs.ArrayWithTime, ps, st)
     return ManifoldNeuralODEs.ArrayWithTime(res, t), st
 end
 
-@main function main(
+# @main 
+function main(
     kind::String="projected";
     seed::Int=1234,
     minibatch_epochs::Int=25,
@@ -103,11 +104,16 @@ end
     solver=Tsit5(),
     gamma=0.05f0,
     ode_solver_options=(; abstol=1e-3, reltol=1e-3, save_everystep=false, verbose=false),
+    only_model::Bool=false,
+    single_factorize::Bool=true,
 )
     wandb_run_name = "$(probname)_seed-$(seed)_kind-$(kind)_minibatch-$(minibatch_epochs)_\
                       fullbatch-$(fullbatch_maxiters)_nhid-$(nhidden)_hdim-$(hidden_dims)"
     if occursin("stabilized", kind)
         wandb_run_name *= "_gamma-$(gamma)"
+    end
+    if !single_factorize
+        wandb_run_name *= "_robust"
     end
 
     model = Chain(
@@ -117,8 +123,9 @@ end
     )
     model = RobotArmModel(model)
 
+    original_kind = kind
     constraints_in_loss = startswith(string(kind), "soft_constraints")
-    kind = constraints_in_loss ? Symbol(string(kind)[18:end]) : kind
+    kind = constraints_in_loss ? string(kind)[(length("soft_constraints") + 2):end] : kind
 
     (target_points, target_tsteps, target_points_gt, target_tsteps_gt) = eval(
         gen_training_data_name
@@ -132,9 +139,9 @@ end
             constraints,
             extrema(target_tsteps),
             solver;
-            # manifold_jacobian=constraints_jacobian,
+            manifold_jacobian=single_factorize ? constraints_jacobian : nothing,
             jacobian_ad=AutoForwardDiff(),
-            projection_kwargs=(; abstol=1e-4, single_factorize=false),
+            projection_kwargs=(; abstol=1e-4, single_factorize),
             ode_solver_options...,
         )
     elseif kind == "stabilized"
@@ -144,7 +151,7 @@ end
             gamma,
             extrema(target_tsteps),
             solver;
-            # manifold_jacobian=constraints_jacobian,
+            manifold_jacobian=constraints_jacobian,
             jacobian_ad=AutoForwardDiff(),
             ode_solver_options...,
         )
@@ -152,8 +159,12 @@ end
         error("Unknown kind of model: $(kind)")
     end
 
+    if only_model
+        return ArbitraryTimeNeuralODE(node)
+    end
+
     return train_model(
-        Symbol(kind),
+        Symbol(original_kind),
         (target_points, target_tsteps, target_points_gt, target_tsteps_gt),
         node;
         seed,
@@ -163,5 +174,17 @@ end
         constraints=constraints,
         gamma,
         wandb_run_name,
+        single_factorize,
     )
+end
+
+begin
+    model_vanilla, ps_vanilla = main("vanilla")
+    model_soft_constraints_vanilla, ps_soft_constraints_vanilla = main(
+        "soft_constraints_vanilla"
+    )
+    model_projected, ps_projected = main("projected")
+    model_stabilized, ps_stabilized = main("stabilized")
+    model_stabilized2, ps_stabilized2 = main("stabilized"; gamma=2.0f0)
+    model_projected2, ps_projected2 = main("projected"; single_factorize=false)
 end
