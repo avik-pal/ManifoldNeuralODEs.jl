@@ -225,6 +225,7 @@ function train_model(
     wandb_run_name::String,
     test_maxiters=nothing,
     split_into_single_batch=false,
+    single_factorize=false,
 )
     if pretrain_node !== nothing
         @printf "Pretraining the model first...\n"
@@ -251,6 +252,7 @@ function train_model(
             only_minibatch=true,
             top_level=false,
             split_into_single_batch,
+            single_factorize,
         )
         @printf "Pretraining completed!\n"
         minibatch_epochs = minibatch_epochs - minibatch_epochs ÷ 2
@@ -261,6 +263,7 @@ function train_model(
 
     dir_name = "seed-$(seed)_kind-$(kind)"
     kind == :stabilized && (dir_name *= "_gamma-$(gamma)")
+    kind == :projected && !single_factorize && (dir_name *= "_robust")
     expt_dir = joinpath(expt_dir, dir_name)
     mkpath(expt_dir)
     @printf "Experiment directory: %s\n" expt_dir
@@ -349,7 +352,7 @@ function train_model(
         (θ, (u0s, ts, targets)) -> begin
             θ = to_carray(θ, psT, ps_axes)
             pred = smodel((u0s, ts), θ)
-            return data_loss(pred, targets) + constraints_loss(pred, ts)
+            return data_loss(pred, targets) + 100.0f0 * constraints_loss(pred, ts)
         end
     else
         (θ, (u0s, ts, targets)) -> begin

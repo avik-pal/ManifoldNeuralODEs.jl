@@ -70,6 +70,7 @@ function main(
     solver=Tsit5(),
     gamma=0.05f0,
     ode_solver_options=(; abstol=1e-5, reltol=1e-3, save_everystep=false, verbose=false),
+    only_model::Bool=false,
 )
     wandb_run_name = "LV_seed-$(seed)_kind-$(kind)_minibatch-$(minibatch_epochs)_\
                       fullbatch-$(fullbatch_maxiters)_nhid-$(nhidden)_hdim-$(hidden_dims)"
@@ -121,6 +122,10 @@ function main(
         error("Unknown kind of model: $(kind)")
     end
 
+    if only_model
+        return ArbitraryTimeNeuralODE(node)
+    end
+
     return train_model(
         Symbol(original_kind),
         (target_points, target_tsteps, target_points_gt, target_tsteps_gt),
@@ -145,6 +150,33 @@ model_vanilla, ps_vanilla = main("vanilla")
 model_projected, ps_projected = main("projected")
 model_stabilized, ps_stabilized = main("stabilized")
 
+function load_ckpt(path, args...; kwargs...)
+    model = main(args...; kwargs..., only_model=true)
+    @set! model.node.kwargs = (; model.node.kwargs..., maxiters=100000)
+    data = jldopen(path, "r")
+    return StatefulLuxLayer{true}(model, data["ps_ckpt"], data["st_ckpt"])
+end
+
+model_vanilla = load_ckpt(
+    joinpath(@__DIR__, "../results/lotka_volterra/seed-1234_kind-vanilla/model_best.jld2"),
+    "vanilla",
+)
+
+model_projected = load_ckpt(
+    joinpath(
+        @__DIR__, "../results/lotka_volterra/seed-1234_kind-projected/model_best.jld2"
+    ),
+    "projected",
+)
+
+model_stabilized = load_ckpt(
+    joinpath(
+        @__DIR__,
+        "../results/lotka_volterra/seed-1234_kind-stabilized_gamma-0.05/model_best.jld2",
+    ),
+    "stabilized",
+)
+
 u0 = initial_conditions(StableRNG(2), Float64, 4)
 ts = 0.0f0:0.1f0:1000.0f0
 
@@ -162,29 +194,20 @@ gt_predictions =
         saveat=step(ts),
     ).u
 
-model_vanilla2 = @set model_vanilla.model.node.kwargs = (;
-    model_vanilla.model.node.kwargs..., maxiters=100000
-)
-vanilla_predictions = model_vanilla2((u0, ts), ps_vanilla).u;
+vanilla_predictions = model_vanilla((u0, ts)).u;
 
 # 123.729 ms (2090130 allocations: 212.92 MiB)
-@btime $model_vanilla2(($u0, $ts), $ps_vanilla);
+@btime $model_vanilla(($u0, $ts));
 
-model_projected2 = @set model_projected.model.node.kwargs = (;
-    model_projected.model.node.kwargs..., maxiters=100000
-)
-projected_predictions = model_projected2((u0, ts), ps_projected).u;
+projected_predictions = model_projected((u0, ts)).u;
 
 # 246.081 ms (4320184 allocations: 377.50 MiB)
-@btime $model_projected2(($u0, $ts), $ps_projected);
+@btime $model_projected2(($u0, $ts));
 
-model_stabilized2 = @set model_stabilized.model.node.kwargs = (;
-    model_stabilized.model.node.kwargs..., maxiters=100000
-)
-stabilized_predictions = model_stabilized2((u0, ts), ps_stabilized).u;
+stabilized_predictions = model_stabilized((u0, ts)).u;
 
 # 505.888 ms (3590409 allocations: 304.49 MiB)
-@btime $model_stabilized2(($u0, $ts), $ps_stabilized);
+@btime $model_stabilized2(($u0, $ts));
 
 function plot_predator_prey!(ax, predictions, colors)
     predictions = stack(predictions)
@@ -196,7 +219,7 @@ function plot_predator_prey!(ax, predictions, colors)
 end
 
 begin
-    fig = Figure(; size=(500 * 2, 500 * 2))
+    fig = Figure(; size=(500 * 3, 500))
     colors = cgrad(:seaborn_bright, size(u0, 2); categorical=true)
 
     ax_kwargs = (;
@@ -213,63 +236,24 @@ begin
         ylabelsize=22,
     )
 
-    ax = CairoMakie.Axis(fig[1, 1]; title="Ground Truth", ylabel="Predator", ax_kwargs...)
-    hidexdecorations!(ax; grid=false)
-    plot_predator_prey!(ax, gt_predictions, colors)
-
-    ax = CairoMakie.Axis(fig[1, 2]; title="Vanilla Neural ODE", ax_kwargs...)
-    hidedecorations!(ax; grid=false)
-    plot_predator_prey!(ax, vanilla_predictions, colors)
-
     ax = CairoMakie.Axis(
-        fig[2, 1];
-        title="Projected Neural ODE (Ours)",
+        fig[1, 1];
+        title="Ground Truth",
         ylabel="Predator",
         xlabel="Prey",
+        aspect=1,
         ax_kwargs...,
-    )
-    plot_predator_prey!(ax, projected_predictions, colors)
-
-    ax = CairoMakie.Axis(
-        fig[2, 2]; title="Stabilized Neural ODE", xlabel="Prey", ax_kwargs...
-    )
-    hideydecorations!(ax; grid=false)
-    plot_predator_prey!(ax, stabilized_predictions, colors)
-
-    fig
-end
-
-save(joinpath(@__DIR__, "..", "results", "lotka_volterra", "trajectories.pdf"), fig)
-
-begin
-    fig = Figure(; size=(500 * 4, 500))
-    colors = cgrad(:seaborn_bright, size(u0, 2); categorical=true)
-
-    ax_kwargs = (;
-        titlesize=22,
-        titlegap=10,
-        xticksize=20,
-        yticksize=20,
-        xticklabelsize=20,
-        yticklabelsize=20,
-        xtickwidth=2.5,
-        ytickwidth=2.5,
-        spinewidth=2.5,
-        xlabelsize=22,
-        ylabelsize=22,
-    )
-
-    ax = CairoMakie.Axis(
-        fig[1, 1]; title="Ground Truth", ylabel="Predator", xlabel="Prey", ax_kwargs...
     )
     plot_predator_prey!(ax, gt_predictions, colors)
 
-    ax = CairoMakie.Axis(fig[1, 2]; title="Vanilla Neural ODE", xlabel="Prey", ax_kwargs...)
+    ax = CairoMakie.Axis(
+        fig[1, 2]; title="Vanilla Neural ODE", xlabel="Prey", aspect=1, ax_kwargs...
+    )
     hideydecorations!(ax; grid=false)
     plot_predator_prey!(ax, vanilla_predictions, colors)
 
     ax = CairoMakie.Axis(
-        fig[1, 3]; title="Stabilized Neural ODE", xlabel="Prey", ax_kwargs...
+        fig[1, 3]; title="Stabilized Neural ODE", xlabel="Prey", aspect=1, ax_kwargs...
     )
     hideydecorations!(ax; grid=false)
     plot_predator_prey!(ax, stabilized_predictions, colors)
@@ -279,6 +263,7 @@ begin
         title="Projected Neural ODE (Ours)",
         ylabel="Predator",
         xlabel="Prey",
+        aspect=1,
         ax_kwargs...,
     )
     hideydecorations!(ax; grid=false)
@@ -288,7 +273,7 @@ begin
 end
 
 save(
-    joinpath(@__DIR__, "..", "results", "lotka_volterra", "trajectories_single_row.pdf"),
+    joinpath(@__DIR__, "..", "results", "lotka_volterra", "lv_trajectories_single_row.pdf"),
     fig,
 )
 
@@ -312,7 +297,7 @@ begin
     W = 250
 
     ax = CairoMakie.Axis(
-        fig[1, 1]; xlabel="Time", ylabel="Relative Abs. Error", title="States", ax_kwargs...
+        fig[1, 1]; xlabel="Time", ylabel="Relative Abs. Error (Log Scale)", title="States", yscale=log10, ax_kwargs...
     )
     l3 = lines!(ax, ts, runmean(errors_projected, W); color=colors[1], linewidth=2)
     l1 = lines!(ax, ts, runmean(errors_vanilla, W); color=colors[2], linewidth=2)
@@ -323,6 +308,7 @@ begin
         ["Vanilla Neural ODE", "Stabilized Neural ODE", "Projected Neural ODE (Ours)"];
         position=:rb,
     )
+    ylims!(ax, (1e-4, 5.0))
 
     ax = CairoMakie.Axis(
         fig[1, 2];
@@ -365,6 +351,6 @@ begin
 end
 
 save(
-    joinpath(@__DIR__, "..", "results", "lotka_volterra", "relative_error_plots.pdf"),
+    joinpath(@__DIR__, "..", "results", "lotka_volterra", "lv_relative_error_plots.pdf"),
     fig,
 )
