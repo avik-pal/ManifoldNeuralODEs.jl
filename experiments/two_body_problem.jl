@@ -284,17 +284,26 @@ function plot_xy!(ax, predictions, colors)
 end
 
 begin
-    fig = Figure(; size=(500 * 4, 500 * 2))
+    fig = Figure(; size=(500 * 4, 500 * 2.3))
     colors = cgrad(:seaborn_bright, size(u0, 2); categorical=true)
+    all_axes = []
 
     ax = CairoMakie.Axis(
-        fig[2:3, 1]; title="Ground Truth", ylabel=L"q_2", xlabel=L"q_1", ax_kwargs...
+        fig[2:3, 1];
+        title="Ground Truth",
+        ylabel=L"q_2",
+        xlabel=L"q_1",
+        aspect=1,
+        ax_kwargs...,
     )
+    push!(all_axes, ax)
     plot_xy!(ax, gt_predictions, colors)
 
     ax = CairoMakie.Axis(
-        fig[1:2, 2]; title="Vanilla Neural ODE", ylabel=L"q_2", ax_kwargs...
+        fig[1:2, 2]; title="Vanilla Neural ODE", ylabel=L"q_2", aspect=1, ax_kwargs...
     )
+    hidedecorations!(ax; grid=false)
+    push!(all_axes, ax)
     plot_xy!(ax, vanilla_predictions, colors)
 
     ax = CairoMakie.Axis(
@@ -302,8 +311,11 @@ begin
         title="Vanilla Neural ODE\nwith Soft Constraints",
         ylabel=L"q_2",
         xlabel=L"q_1",
+        aspect=1,
         ax_kwargs...,
     )
+    push!(all_axes, ax)
+    hideydecorations!(ax; grid=false)
     plot_xy!(ax, soft_constraints_vanilla_predictions, colors)
 
     ax = CairoMakie.Axis(
@@ -311,26 +323,35 @@ begin
         title="Stabilized Neural ODE",
         ylabel=L"q_2",
         # xlabel=L"q_1",
+        aspect=1,
         ax_kwargs...,
     )
+    hidedecorations!(ax; grid=false)
+    push!(all_axes, ax)
     plot_xy!(ax, stabilized_predictions, colors)
 
     ax = CairoMakie.Axis(
         fig[3:4, 3];
         title="Stabilized Neural ODE\n(gamma=2.0)",
         ylabel=L"q_2",
+        aspect=1,
         xlabel=L"q_1",
         ax_kwargs...,
     )
+    hideydecorations!(ax; grid=false)
+    push!(all_axes, ax)
     plot_xy!(ax, stabilized_2_predictions, colors)
 
     ax = CairoMakie.Axis(
         fig[1:2, 4];
         title="Projected Neural ODE (Ours)",
         ylabel=L"q_2",
+        aspect=1,
         # xlabel=L"q_1",
         ax_kwargs...,
     )
+    hidedecorations!(ax; grid=false)
+    push!(all_axes, ax)
     plot_xy!(ax, projected_predictions, colors)
 
     ax = CairoMakie.Axis(
@@ -338,9 +359,14 @@ begin
         title="Projected Neural ODE\n(Multiple Factorize) (Ours)",
         ylabel=L"q_2",
         xlabel=L"q_1",
+        aspect=1,
         ax_kwargs...,
     )
+    hideydecorations!(ax; grid=false)
+    push!(all_axes, ax)
     plot_xy!(ax, projected_robust_predictions, colors)
+
+    linkaxes!(all_axes...)
 
     fig
 end
@@ -482,4 +508,27 @@ end
 save(
     joinpath(@__DIR__, "..", "results", "two_body_problem", "tbp_relative_error_plots.pdf"),
     fig,
+)
+
+JLD2.jldsave(
+    joinpath(@__DIR__, "..", "results", "two_body_problem", "plotdata.jld2");
+    gt_predictions,
+    vanilla_predictions,
+    soft_constraints_vanilla_predictions,
+    projected_predictions,
+    projected_robust_predictions,
+    stabilized_predictions,
+    stabilized_2_predictions,
+    errors_vanilla,
+    errors_soft_constraints_vanilla,
+    errors_projected,
+    errors_projected_robust,
+    errors_stabilized,
+    errors_stabilized_2,
+    constraints_error_vanilla,
+    constraints_error_soft_constraints_vanilla,
+    constraints_error_projected,
+    constraints_error_projected_robust,
+    constraints_error_stabilized,
+    constraints_error_stabilized_2,
 )
