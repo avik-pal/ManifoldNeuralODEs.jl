@@ -374,3 +374,26 @@ begin
 end
 
 save(joinpath(@__DIR__, "..", "results", "mass_spring", "ms_relative_error_plots.pdf"), fig)
+
+JLD2.jldsave(
+    joinpath(@__DIR__, "..", "results", "mass_spring", "plotdata.jld2");
+    gt_predictions,
+    vanilla_predictions,
+    soft_constraints_vanilla_predictions,
+    projected_predictions,
+    # projected_robust_predictions,
+    stabilized_predictions,
+    # stabilized_2_predictions,
+    errors_vanilla,
+    errors_soft_constraints_vanilla,
+    errors_projected,
+    # errors_projected_robust,
+    errors_stabilized,
+    # errors_stabilized_2,
+    constraints_error_vanilla,
+    constraints_error_soft_constraints_vanilla,
+    constraints_error_projected,
+    # constraints_error_projected_robust,
+    constraints_error_stabilized,
+    # constraints_error_stabilized_2,
+)
