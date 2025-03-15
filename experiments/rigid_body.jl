@@ -105,7 +105,7 @@ function main(
             solver;
             manifold_jacobian=single_factorize ? constraints_jacobian : nothing,
             jacobian_ad=AutoForwardDiff(),
-            projection_kwargs=(; abstol=1e-4, single_factorize=false),
+            projection_kwargs=(; abstol=1e-4, single_factorize),
             ode_solver_options...,
         )
     elseif kind == "stabilized"
@@ -239,11 +239,11 @@ stabilized_2_predictions = model_stabilized_2((u0, ts)).u;
 @btime $model_stabilized_2(($u0, $ts));
 
 projected_predictions = model_projected_single_factorize((u0, ts)).u;
-# 538.719 ms (5010187 allocations: 616.15 MiB)
+# 400.512 ms (4420187 allocations: 516.21 MiB)
 @btime $model_projected_single_factorize(($u0, $ts));
 
 projected_robust_predictions = model_projected_robust((u0, ts)).u;
-# 616.900 ms (6270187 allocations: 788.73 MiB)
+# 538.719 ms (5010187 allocations: 616.15 MiB)
 @btime $model_projected_robust(($u0, $ts));
 
 # Plotting and other niceties
