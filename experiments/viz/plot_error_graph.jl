@@ -219,3 +219,49 @@ begin
 end
 
 save(joinpath(@__DIR__, "../../results/combined_error_plots.pdf"), fig)
+
+for val in (
+    :nonlinear_spring_2d,
+    :lotka_volterra,
+    :mass_spring,
+    :two_body_problem,
+    :robot_arm,
+    :rigid_body,
+)
+    var_name = Symbol(val, :_data)
+    data = eval(var_name)
+    println(var_name)
+
+    println("\tConstraints Error:")
+    for (model, key) in zip(model_keys, all_constraints_keys)
+        if haskey(data, key)
+            model = join(split(model, "\n"), " ")
+            value = data[key]
+            println("\t\t", model, ": ", mean(value[2:end]))
+        end
+    end
+
+    println("\tStates Error:")
+    for (model, key) in zip(model_keys, all_error_keys)
+        if haskey(data, key)
+            model = join(split(model, "\n"), " ")
+            value = data[key]
+            println("\t\t", model, ": ", mean(value[2:end]))
+        end
+    end
+
+    println()
+end
+
+for val in (
+    :nonlinear_spring_2d,
+    :lotka_volterra,
+    :mass_spring,
+    :two_body_problem,
+    :robot_arm,
+    :rigid_body,
+)
+    var_name = Symbol(val, :_data)
+    data = eval(var_name)
+    close(data)
+end
