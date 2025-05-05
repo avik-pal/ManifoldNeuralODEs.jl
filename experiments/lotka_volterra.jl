@@ -177,7 +177,7 @@ model_stabilized = load_ckpt(
     "stabilized",
 )
 
-u0 = initial_conditions(StableRNG(2), Float64, 4)
+u0 = initial_conditions(StableRNG(2), Float64, 256)
 ts = 0.0f0:0.1f0:1000.0f0
 
 prob = ODEProblem(lotka_volterra, u0, (first(ts), last(ts)), nothing)
@@ -195,23 +195,20 @@ gt_predictions =
     ).u
 
 vanilla_predictions = model_vanilla((u0, ts)).u;
-
-# 123.729 ms (2090130 allocations: 212.92 MiB)
-@btime $model_vanilla(($u0, $ts));
+# 0.03661890277734375
+@belapsed($model_vanilla(($u0, $ts))) / size(u0, 2)
 
 projected_predictions = model_projected((u0, ts)).u;
-
-# 246.081 ms (4320184 allocations: 377.50 MiB)
-@btime $model_projected2(($u0, $ts));
+# 0.0758801495234375
+@belapsed($model_projected(($u0, $ts))) / size(u0, 2)
 
 stabilized_predictions = model_stabilized((u0, ts)).u;
-
-# 505.888 ms (3590409 allocations: 304.49 MiB)
-@btime $model_stabilized2(($u0, $ts));
+# 0.05069843448046875
+@belapsed($model_stabilized(($u0, $ts))) / size(u0, 2)
 
 function plot_predator_prey!(ax, predictions, colors)
     predictions = stack(predictions)
-    for i in axes(predictions, 2)
+    for i in 1:min(4, size(predictions, 2))
         color = colors[i]
         lines!(ax, predictions[1, i, :], predictions[2, i, :]; color, linewidth=2)
     end
@@ -220,7 +217,7 @@ end
 
 begin
     fig = Figure(; size=(500 * 3, 500))
-    colors = cgrad(:seaborn_bright, size(u0, 2); categorical=true)
+    colors = cgrad(:tableau_20, min(4, size(u0, 2)); categorical=true)
 
     ax_kwargs = (;
         titlesize=22,
@@ -278,10 +275,6 @@ save(
 )
 
 # Metrics
-function error_norm_slice(x, y)
-    return mean(abs, (x .- y) ./ y)
-end
-
 errors_vanilla = error_norm_slice.(vanilla_predictions, gt_predictions)
 errors_projected = error_norm_slice.(projected_predictions, gt_predictions)
 errors_stabilized = error_norm_slice.(stabilized_predictions, gt_predictions)
@@ -293,7 +286,7 @@ constraints_error_stabilized =
 
 begin
     fig = Figure(; size=(1000, 500))
-    colors = cgrad(:seaborn_bright, 3; categorical=true)
+    colors = cgrad(:tableau_20, 3; categorical=true)
     W = 250
 
     ax = CairoMakie.Axis(

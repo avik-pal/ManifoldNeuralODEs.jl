@@ -419,7 +419,7 @@ function train_model(
                     pred_traj;
                     target_points_gt=target_points_gt,
                     N=4,
-                    colorscheme=:seaborn_bright,
+                    colorscheme=:tableau_20,
                     constraints,
                     title="kind: $(kind), seed: $(seed), loss: $(loss), iter: $(opt_state.iter)",
                     train_end=last(target_tsteps),
@@ -463,7 +463,7 @@ function train_model(
 
             if minibatch_scheduler !== nothing && hasfield(typeof(opt_state), :original)
                 eta = minibatch_scheduler(opt_state.iter)
-                Optimisers.adjust!(opt_state.original, eta)
+                Optimisers.adjust!(opt_state.original, Float32(eta))
             else
                 eta = minibatch_optimizer.eta
             end
@@ -575,7 +575,7 @@ function train_model(
                 hasfield(typeof(opt_state), :original) &&
                 phase == "I"
                 eta = minibatch_scheduler(opt_state.iter)
-                Optimisers.adjust!(opt_state.original, eta)
+                Optimisers.adjust!(opt_state.original, Float32(eta))
             end
 
             nfe = Float64(smodel.st.stats.val.nf)
@@ -757,4 +757,8 @@ function plot_streamplots(
         plot_streamplot!(ax, fn, x_interval, y_interval; kwargs...)
     end
     return fig
+end
+
+function error_norm_slice(x, y)
+    return mean(sqrt.(sum(abs2, x .- y; dims=1)) ./ sqrt.(sum(abs2, y; dims=1)))
 end

@@ -5,7 +5,7 @@ using CairoMakie
     pred_traj;
     target_points_gt=nothing,
     N=1,
-    colorscheme=:seaborn_bright,
+    colorscheme=:tableau_20,
     constraints=nothing,
     title="",
     true_trajectory=nothing,

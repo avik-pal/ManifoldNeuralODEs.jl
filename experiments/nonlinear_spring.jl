@@ -211,7 +211,7 @@ model_projected_robust = load_ckpt(
     single_factorize=false,
 )
 
-u0 = initial_conditions(StableRNG(2), Float64, 4)
+u0 = initial_conditions(StableRNG(2), Float64, 256)
 ts = 0.0f0:0.1f0:1000.0f0
 
 prob = ODEProblem(nonlinear_spring_2d, u0, (first(ts), last(ts)), nothing)
@@ -231,23 +231,23 @@ gt_predictions =
 
 vanilla_predictions = model_vanilla((u0, ts)).u;
 # 252.491 ms (2210136 allocations: 356.67 MiB)
-@btime $model_vanilla(($u0, $ts));
+# @btime $model_vanilla(($u0, $ts));
 
 soft_constraints_vanilla_predictions = model_soft_constraints_vanilla((u0, ts)).u;
 # 251.268 ms (2210136 allocations: 356.67 MiB)
-@btime $model_soft_constraints_vanilla(($u0, $ts));
+# @btime $model_soft_constraints_vanilla(($u0, $ts));
 
 stabilized_predictions = model_stabilized((u0, ts)).u;
 # 639.264 ms (6650585 allocations: 653.32 MiB)
-@btime $model_stabilized(($u0, $ts));
+# @btime $model_stabilized(($u0, $ts));
 
 stabilized_2_predictions = model_stabilized_2((u0, ts)).u;
 # 1.294 s (13279920 allocations: 1.27 GiB)
-@btime $model_stabilized_2(($u0, $ts));
+# @btime $model_stabilized_2(($u0, $ts));
 
 projected_robust_predictions = model_projected_robust((u0, ts)).u;
 # 681.916 ms (7803635 allocations: 1.22 GiB)
-@btime $model_projected_robust(($u0, $ts));
+# @btime $model_projected_robust(($u0, $ts));
 
 # Plotting and other niceties
 
@@ -267,7 +267,7 @@ ax_kwargs = (;
 
 function plot_xy!(ax, predictions, colors)
     predictions = stack(predictions)
-    for i in axes(predictions, 2)
+    for i in 1:min(4, size(predictions, 2))
         color = colors[i]
         lines!(ax, predictions[1, i, :], predictions[2, i, :]; color, linewidth=2)
     end
@@ -279,7 +279,7 @@ L = 1000
 
 begin
     fig = Figure(; size=(500 * 3, 500 * 2))
-    colors = cgrad(:seaborn_bright, size(u0, 2); categorical=true)
+    colors = cgrad(:tableau_20, min(4, size(u0, 2)); categorical=true)
 
     all_axes = []
 
@@ -369,10 +369,6 @@ save(
 )
 
 # Metrics
-function error_norm_slice(x, y)
-    return mean(abs, (x .- y) ./ y)
-end
-
 errors_vanilla = error_norm_slice.(vanilla_predictions, gt_predictions)
 errors_soft_constraints_vanilla =
     error_norm_slice.(
@@ -403,7 +399,7 @@ constraints_error_soft_constraints_vanilla =
 
 begin
     fig = Figure(; size=(1000, 500))
-    colors = cgrad(:seaborn_bright, 6; categorical=true)
+    colors = cgrad(:tableau_20, 6; categorical=true)
     W = 200
 
     ax = CairoMakie.Axis(
