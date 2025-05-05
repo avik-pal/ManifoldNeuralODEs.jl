@@ -153,6 +153,9 @@ begin
     model_projected2, ps_projected2 = main("projected"; single_factorize=false)
 end
 
+
+model_stabilized10, ps_stabilized10 = main("stabilized"; gamma=10.0f0)
+
 function load_ckpt(path, args...; kwargs...)
     model = main(args...; kwargs..., only_model=true)
     @set! model.node.kwargs = (; model.node.kwargs..., maxiters=100000)
@@ -190,6 +193,15 @@ model_stabilized_2 = load_ckpt(
     gamma=2.0,
 )
 
+model_stabilized_10 = load_ckpt(
+    joinpath(
+        @__DIR__,
+        "../results/$(probname)/seed-1234_kind-stabilized_gamma-10.0/model_best.jld2",
+    ),
+    "stabilized";
+    gamma=10.0,
+)
+
 model_projected_single_factorize = load_ckpt(
     joinpath(@__DIR__, "../results/$(probname)/seed-1234_kind-projected/model_best.jld2"),
     "projected";
@@ -204,7 +216,7 @@ model_projected_robust = load_ckpt(
     single_factorize=false,
 )
 
-u0 = initial_conditions(StableRNG(2), Float64, 4)
+u0 = initial_conditions(StableRNG(2), Float64, 256)
 ts = 0.0f0:0.1f0:1000.0f0
 
 prob = ODEProblem(eval(fname), u0, (first(ts), last(ts)), nothing)
@@ -238,6 +250,10 @@ stabilized_2_predictions = model_stabilized_2((u0, ts)).u;
 # 592.811 ms (3590862 allocations: 425.36 MiB)
 @btime $model_stabilized_2(($u0, $ts));
 
+stabilized_10_predictions = model_stabilized_10((u0, ts)).u;
+# 354.355 ms (3470408 allocations: 414.36 MiB)
+@btime $model_stabilized_10(($u0, $ts));
+
 projected_predictions = model_projected_single_factorize((u0, ts)).u;
 # 400.512 ms (4420187 allocations: 516.21 MiB)
 @btime $model_projected_single_factorize(($u0, $ts));
@@ -264,7 +280,7 @@ ax_kwargs = (;
 
 function plot_xy!(ax, predictions, colors)
     predictions = stack(predictions)
-    for i in axes(predictions, 2)
+    for i in 1:min(4, size(predictions, 2))
         color = colors[i]
         lines!(
             ax,
@@ -280,11 +296,11 @@ end
 
 begin
     fig = Figure(; size=(500 * 4, 500 * 2.3))
-    colors = cgrad(:seaborn_bright, size(u0, 2); categorical=true)
+    colors = cgrad(:tableau_20, min(4, size(u0, 2)); categorical=true)
     all_axes = []
 
     ax = CairoMakie.Axis3(
-        fig[2:3, 1];
+        fig[1:2, 1];
         title="Ground Truth",
         ylabel=L"y",
         xlabel=L"x",
@@ -295,7 +311,7 @@ begin
     plot_xy!(ax, gt_predictions, colors)
 
     ax = CairoMakie.Axis3(
-        fig[1:2, 2];
+        fig[3:4, 1];
         title="Vanilla Neural ODE",
         ylabel=L"y",
         aspect = :equal,
@@ -318,7 +334,7 @@ begin
     plot_xy!(ax, soft_constraints_vanilla_predictions, colors)
 
     ax = CairoMakie.Axis3(
-        fig[1:2, 3];
+        fig[1:2, 2];
         title="Stabilized Neural ODE",
         ylabel=L"y",
         # xlabel=L"x",
@@ -330,7 +346,7 @@ begin
     plot_xy!(ax, stabilized_predictions, colors)
 
     ax = CairoMakie.Axis3(
-        fig[3:4, 3];
+        fig[1:2, 3];
         title="Stabilized Neural ODE\n(gamma=2.0)",
         ylabel=L"y",
         aspect = :equal,
@@ -340,6 +356,18 @@ begin
     # hideydecorations!(ax; grid=false)
     push!(all_axes, ax)
     plot_xy!(ax, stabilized_2_predictions, colors)
+
+    ax = CairoMakie.Axis3(
+        fig[3:4, 3];
+        title="Stabilized Neural ODE\n(gamma=10.0)",
+        ylabel=L"y",
+        aspect = :equal,
+        xlabel=L"x",
+        ax_kwargs...,
+    )
+    # hideydecorations!(ax; grid=false)
+    push!(all_axes, ax)
+    plot_xy!(ax, stabilized_10_predictions, colors)
 
     ax = CairoMakie.Axis3(
         fig[1:2, 4];
@@ -376,10 +404,6 @@ save(
 )
 
 # Metrics
-function error_norm_slice(x, y)
-    return mean(abs, (x .- y) ./ y)
-end
-
 errors_vanilla = error_norm_slice.(vanilla_predictions, gt_predictions)
 errors_soft_constraints_vanilla =
     error_norm_slice.(
@@ -390,6 +414,7 @@ errors_projected = error_norm_slice.(projected_predictions, gt_predictions)
 errors_projected_robust = error_norm_slice.(projected_robust_predictions, gt_predictions)
 errors_stabilized = error_norm_slice.(stabilized_predictions, gt_predictions)
 errors_stabilized_2 = error_norm_slice.(stabilized_2_predictions, gt_predictions)
+errors_stabilized_10 = error_norm_slice.(stabilized_10_predictions, gt_predictions)
 
 constraints_error_vanilla = mean.(abs2, constraints_corrected.(vanilla_predictions, ts))
 constraints_error_projected = mean.(abs2, constraints_corrected.(projected_predictions, ts))
@@ -407,104 +432,106 @@ constraints_error_soft_constraints_vanilla =
             ts[1:length(soft_constraints_vanilla_predictions)],
         ),
     )
+constraints_error_stabilized_10 =
+    mean.(abs2, constraints_corrected.(stabilized_10_predictions, ts))
 
-begin
-    fig = Figure(; size=(1000, 500))
-    colors = cgrad(:seaborn_bright, 6; categorical=true)
-    W = 200
+# begin
+#     fig = Figure(; size=(1000, 500))
+#     colors = cgrad(:tableau_20, 6; categorical=true)
+#     W = 200
 
-    ax = CairoMakie.Axis(
-        fig[1, 1];
-        xlabel="Time",
-        ylabel="Relative Abs. Error (Log Scale)",
-        title="States",
-        yscale=log10,
-        ax_kwargs...,
-    )
-    l3 = lines!(ax, ts, runmean(errors_projected, W); color=colors[1], linewidth=2)
-    l1 = lines!(ax, ts, runmean(errors_vanilla, W); color=colors[3], linewidth=2)
-    l2 = lines!(ax, ts, runmean(errors_stabilized, W); color=colors[6], linewidth=2)
-    l4 = lines!(
-        ax, ts, runmean(errors_soft_constraints_vanilla, W); color=colors[4], linewidth=2
-    )
-    l5 = lines!(ax, ts, runmean(errors_projected_robust, W); color=colors[2], linewidth=2)
-    l6 = lines!(ax, ts, runmean(errors_stabilized_2, W); color=colors[5], linewidth=2)
-    ylims!(ax, (1e-3, 1e4))
+#     ax = CairoMakie.Axis(
+#         fig[1, 1];
+#         xlabel="Time",
+#         ylabel="Relative Abs. Error (Log Scale)",
+#         title="States",
+#         yscale=log10,
+#         ax_kwargs...,
+#     )
+#     l3 = lines!(ax, ts, runmean(errors_projected, W); color=colors[1], linewidth=2)
+#     l1 = lines!(ax, ts, runmean(errors_vanilla, W); color=colors[3], linewidth=2)
+#     l2 = lines!(ax, ts, runmean(errors_stabilized, W); color=colors[6], linewidth=2)
+#     l4 = lines!(
+#         ax, ts, runmean(errors_soft_constraints_vanilla, W); color=colors[4], linewidth=2
+#     )
+#     l5 = lines!(ax, ts, runmean(errors_projected_robust, W); color=colors[2], linewidth=2)
+#     l6 = lines!(ax, ts, runmean(errors_stabilized_2, W); color=colors[5], linewidth=2)
+#     ylims!(ax, (1e-3, 1e4))
 
-    ax = CairoMakie.Axis(
-        fig[1, 2];
-        xlabel="Time",
-        ylabel="Abs. Error (Log Scale)",
-        yscale=log10,
-        title="Constraints",
-        yaxisposition=:right,
-        ax_kwargs...,
-    )
-    ylims!(ax, (1e-10, 5.0))
+#     ax = CairoMakie.Axis(
+#         fig[1, 2];
+#         xlabel="Time",
+#         ylabel="Abs. Error (Log Scale)",
+#         yscale=log10,
+#         title="Constraints",
+#         yaxisposition=:right,
+#         ax_kwargs...,
+#     )
+#     ylims!(ax, (1e-10, 5.0))
 
-    l1 = lines!(
-        ax,
-        ts[2:end],
-        runmean(constraints_error_vanilla, W)[2:end];
-        color=colors[3],
-        linewidth=2,
-    )
-    l2 = lines!(
-        ax,
-        ts[2:end],
-        runmean(constraints_error_stabilized, W)[2:end];
-        color=colors[6],
-        linewidth=2,
-    )
-    l3 = lines!(
-        ax,
-        ts[2:end],
-        runmean(constraints_error_projected, W)[2:end];
-        color=colors[1],
-        linewidth=2,
-    )
-    l4 = lines!(
-        ax,
-        ts[2:length(soft_constraints_vanilla_predictions)],
-        runmean(constraints_error_soft_constraints_vanilla, W)[2:end];
-        color=colors[4],
-        linewidth=2,
-    )
-    l5 = lines!(
-        ax,
-        ts[2:end],
-        runmean(constraints_error_projected_robust, W)[2:end];
-        color=colors[2],
-        linewidth=2,
-    )
-    l6 = lines!(
-        ax,
-        ts[2:end],
-        runmean(constraints_error_stabilized_2, W)[2:end];
-        color=colors[5],
-        linewidth=2,
-    )
+#     l1 = lines!(
+#         ax,
+#         ts[2:end],
+#         runmean(constraints_error_vanilla, W)[2:end];
+#         color=colors[3],
+#         linewidth=2,
+#     )
+#     l2 = lines!(
+#         ax,
+#         ts[2:end],
+#         runmean(constraints_error_stabilized, W)[2:end];
+#         color=colors[6],
+#         linewidth=2,
+#     )
+#     l3 = lines!(
+#         ax,
+#         ts[2:end],
+#         runmean(constraints_error_projected, W)[2:end];
+#         color=colors[1],
+#         linewidth=2,
+#     )
+#     l4 = lines!(
+#         ax,
+#         ts[2:length(soft_constraints_vanilla_predictions)],
+#         runmean(constraints_error_soft_constraints_vanilla, W)[2:end];
+#         color=colors[4],
+#         linewidth=2,
+#     )
+#     l5 = lines!(
+#         ax,
+#         ts[2:end],
+#         runmean(constraints_error_projected_robust, W)[2:end];
+#         color=colors[2],
+#         linewidth=2,
+#     )
+#     l6 = lines!(
+#         ax,
+#         ts[2:end],
+#         runmean(constraints_error_stabilized_2, W)[2:end];
+#         color=colors[5],
+#         linewidth=2,
+#     )
 
-    axislegend(
-        ax,
-        [l1, l4, l2, l3, l5, l6],
-        [
-            "Vanilla Neural ODE",
-            "Vanilla Neural ODE with Soft Constraints",
-            "Stabilized Neural ODE",
-            "Projected Neural ODE (Ours)",
-            "Projected Neural ODE (Multiple Factorize) (Ours)",
-            "Stabilized Neural ODE (gamma=2.0)",
-        ];
-        position=:rb,
-        alpha=0.8,
-        backgroundcolor=:transparent,
-    )
+#     axislegend(
+#         ax,
+#         [l1, l4, l2, l3, l5, l6],
+#         [
+#             "Vanilla Neural ODE",
+#             "Vanilla Neural ODE with Soft Constraints",
+#             "Stabilized Neural ODE",
+#             "Projected Neural ODE (Ours)",
+#             "Projected Neural ODE (Multiple Factorize) (Ours)",
+#             "Stabilized Neural ODE (gamma=2.0)",
+#         ];
+#         position=:rb,
+#         alpha=0.8,
+#         backgroundcolor=:transparent,
+#     )
 
-    fig
-end
+#     fig
+# end
 
-save(joinpath(@__DIR__, "..", "results", "$(probname)", "rbp_relative_error_plots.pdf"), fig)
+# save(joinpath(@__DIR__, "..", "results", "$(probname)", "rbp_relative_error_plots.pdf"), fig)
 
 JLD2.jldsave(
     joinpath(@__DIR__, "..", "results", "$(probname)", "plotdata.jld2");
@@ -515,16 +542,19 @@ JLD2.jldsave(
     projected_robust_predictions,
     stabilized_predictions,
     stabilized_2_predictions,
+    stabilized_10_predictions,
     errors_vanilla,
     errors_soft_constraints_vanilla,
     errors_projected,
     errors_projected_robust,
     errors_stabilized,
     errors_stabilized_2,
+    errors_stabilized_10,
     constraints_error_vanilla,
     constraints_error_soft_constraints_vanilla,
     constraints_error_projected,
     constraints_error_projected_robust,
     constraints_error_stabilized,
     constraints_error_stabilized_2,
+    constraints_error_stabilized_10,
 )

@@ -172,7 +172,7 @@ model_projected_single_factorize = load_ckpt(
     "projected",
 )
 
-u0 = initial_conditions(StableRNG(2), Float64, 4)
+u0 = initial_conditions(StableRNG(2), Float64, 256)
 ts = 0.0f0:0.1f0:1000.0f0
 
 prob = ODEProblem(mass_spring, u0, (first(ts), last(ts)), nothing)
@@ -190,24 +190,24 @@ gt_predictions =
     ).u
 
 vanilla_predictions = model_vanilla((u0, ts)).u;
-
-# 126.415 ms (2210574 allocations: 219.37 MiB)
-@btime $model_vanilla(($u0, $ts));
+@belapsed($model_vanilla(($u0, $ts))) / size(u0, 2) # 0.0376037385625
+# # 126.415 ms (2210574 allocations: 219.37 MiB)
+# @btime $model_vanilla(($u0, $ts));
 
 soft_constraints_vanilla_predictions = model_soft_constraints_vanilla((u0, ts)).u;
-
-# 129.294 ms (2210355 allocations: 219.35 MiB)
-@btime $model_soft_constraints_vanilla(($u0, $ts));
+@belapsed($model_soft_constraints_vanilla(($u0, $ts))) / size(u0, 2) # 0.0374556161875
+# # 129.294 ms (2210355 allocations: 219.35 MiB)
+# @btime $model_soft_constraints_vanilla(($u0, $ts));
 
 projected_predictions = model_projected_single_factorize((u0, ts)).u;
-
-# 232.514 ms (4365769 allocations: 379.16 MiB)
-@btime $model_projected_single_factorize(($u0, $ts));
+@belapsed($model_projected_single_factorize(($u0, $ts))) / size(u0, 2)
+# # 232.514 ms (4365769 allocations: 379.16 MiB)
+# @btime $model_projected_single_factorize(($u0, $ts));
 
 stabilized_predictions = model_stabilized((u0, ts)).u;
-
-# 476.884 ms (3410739 allocations: 292.62 MiB)
-@btime $model_stabilized(($u0, $ts));
+@belapsed($model_stabilized(($u0, $ts))) / size(u0, 2)
+# # 476.884 ms (3410739 allocations: 292.62 MiB)
+# @btime $model_stabilized(($u0, $ts));
 
 ax_kwargs = (;
     titlesize=22,
@@ -225,7 +225,7 @@ ax_kwargs = (;
 
 function plot_xy!(ax, predictions, colors)
     predictions = stack(predictions)
-    for i in axes(predictions, 2)
+    for i in 1:min(4, size(predictions, 2))
         color = colors[i]
         lines!(ax, predictions[1, i, :], predictions[2, i, :]; color, linewidth=2)
     end
@@ -234,7 +234,7 @@ end
 
 begin
     fig = Figure(; size=(500 * 3.5, 500))
-    colors = cgrad(:seaborn_bright, size(u0, 2); categorical=true)
+    colors = cgrad(:tableau_20, min(4, size(u0, 2)); categorical=true)
 
     ax = CairoMakie.Axis(
         fig[1, 1]; title="Ground Truth", ylabel=L"v", xlabel=L"x", aspect=1, ax_kwargs...
@@ -283,10 +283,6 @@ save(
 )
 
 # Metrics
-function error_norm_slice(x, y)
-    return mean(abs, (x .- y) ./ y)
-end
-
 errors_vanilla = error_norm_slice.(vanilla_predictions, gt_predictions)
 errors_soft_constraints_vanilla =
     error_norm_slice.(soft_constraints_vanilla_predictions, gt_predictions)
@@ -302,7 +298,7 @@ constraints_error_soft_constraints_vanilla =
 
 begin
     fig = Figure(; size=(1000, 500))
-    colors = cgrad(:seaborn_bright, 4; categorical=true)
+    colors = cgrad(:tableau_20, 4; categorical=true)
     W = 250
 
     ax = CairoMakie.Axis(
