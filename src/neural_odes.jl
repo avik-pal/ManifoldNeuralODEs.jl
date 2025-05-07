@@ -26,9 +26,11 @@ function (node::NeuralODE)(x::AbstractArray{T,N}, ps, st) where {T,N}
     model = StatefulLuxLayer{true}(node.model, nothing, st.model)
     dudt = @closure (u, p, t) -> model(ArrayWithTime(u, t), p).array
 
-    u₀ =
-        node.augment_dim === nothing ? x :
+    u₀ = if node.augment_dim === nothing
+        x
+    else
         cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
+    end
 
     sol = solve(
         ODEProblem(ODEFunction{false}(dudt), u₀, node.tspan, ps),
@@ -99,7 +101,7 @@ function StabilizedODEFunction(
         Jᵀ = BatchedOps.adjoint(J)
 
         return ArrayInterface.aos_to_soa(
-            batched_matmul(Jᵀ, batched_matmul(J, batched_matmul(Jᵀ, gᵤₜ))),
+            batched_matmul(Jᵀ, batched_matmul(J, batched_matmul(Jᵀ, gᵤₜ)))
         )
     end
 
@@ -130,15 +132,7 @@ function StabilizedNeuralODE(
     kwargs...,
 ) where {G}
     return StabilizedNeuralODE(
-        augment_dim,
-        model,
-        tspan,
-        solver,
-        kwargs,
-        g,
-        γ,
-        jacobian_ad,
-        manifold_jacobian,
+        augment_dim, model, tspan, solver, kwargs, g, γ, jacobian_ad, manifold_jacobian
     )
 end
 
@@ -146,9 +140,11 @@ function (node::StabilizedNeuralODE)(x::AbstractArray{T,N}, ps, st) where {T,N}
     model = StatefulLuxLayer{true}(node.model, nothing, st.model)
     dudt = @closure (u, p, t) -> model(ArrayWithTime(u, t), p).array
 
-    u₀ =
-        node.augment_dim === nothing ? x :
+    u₀ = if node.augment_dim === nothing
+        x
+    else
         cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
+    end
 
     init_g = LuxLib.Utils.remove_tracking(node.g(x, first(node.tspan)))
     constraints = @closure (u, t) -> node.g(u, t) .- init_g
@@ -205,23 +201,15 @@ function ManifoldProjectedNeuralODE(
     kwargs...,
 ) where {G}
     callback_projection = @closure g -> projection_function(
-        g;
-        manifold_jacobian,
-        save=true,
-        jacobian_ad,
-        projection_kwargs...,
+        g; manifold_jacobian, save=true, jacobian_ad, projection_kwargs...
     )
-    callback_fn =
-        callback === nothing ? callback_projection :
+    callback_fn = if callback === nothing
+        callback_projection
+    else
         @closure g -> SciMLBase.CallbackSet(callback, callback_projection(g))
+    end
     return ManifoldProjectedNeuralODE(
-        augment_dim,
-        model,
-        tspan,
-        solver,
-        kwargs,
-        g,
-        callback_fn,
+        augment_dim, model, tspan, solver, kwargs, g, callback_fn
     )
 end
 
@@ -229,9 +217,11 @@ function (node::ManifoldProjectedNeuralODE)(x::AbstractArray{T,N}, ps, st) where
     model = StatefulLuxLayer{true}(node.model, nothing, st.model)
     dudt = @closure (u, p, t) -> model(ArrayWithTime(u, t), p).array
 
-    u₀ =
-        node.augment_dim === nothing ? x :
+    u₀ = if node.augment_dim === nothing
+        x
+    else
         cat(x, zeros_like(x, node.augment_dim..., size(x, N)); dims=Val(N - 1))
+    end
 
     init_g = LuxLib.Utils.remove_tracking(node.g(u₀, first(node.tspan)))
     constraints = @closure (u, t) -> node.g(u, t) .- init_g
@@ -258,4 +248,89 @@ function (node::ManifoldProjectedNeuralODE)(x::AbstractArray{T,N}, ps, st) where
     # Run some cleanups like storing only the last time-steps and if saveat is present then
     # only save those time-steps
     return NeuralODESolution(unique_points(sol; node.kwargs...)..., get_retcode(sol)), stₙ
+end
+
+@concrete struct MassMatrixNeuralODE <: AbstractNeuralODE
+    augment_dim
+    model
+    tspan
+    solver
+    g
+    nconstraints
+    nstates
+    kwargs
+end
+
+function MassMatrixNeuralODE(
+    model,
+    g::G,
+    tspan,
+    solver=Rosenbrock23(; autodiff=false);
+    nconstraints::Int,
+    nstates::Int,
+    augment_dim=nothing,
+    kwargs...,
+) where {G}
+    return MassMatrixNeuralODE(
+        augment_dim, model, tspan, solver, g, nconstraints, nstates, kwargs
+    )
+end
+
+function (node::MassMatrixNeuralODE)(x::AbstractArray{T,2}, ps, st) where {T}
+    @assert node.nstates == size(x, 1) "State dimension mismatch"
+    x = vcat(x, zeros_like(x, node.nconstraints, size(x, 2)))
+    N, B = size(x)
+    @assert N == node.nstates + node.nconstraints "State and constraint dimensions"
+    model = StatefulLuxLayer{true}(node.model, nothing, st.model)
+
+    dudt = @closure (u, p, t) -> begin
+        u = reshape(u, N + ifelse(node.augment_dim === nothing, 0, node.augment_dim), B)
+        u_main, _ = split_augmented_state(u, node.augment_dim)
+        y = model(ArrayWithTime(u, t), p).array
+        y_main, y_aug = split_augmented_state(y, node.augment_dim)
+        cons = node.g(u_main, t)
+        return vec(vcat(y_main, cons, y_aug))
+    end
+
+    u₀ = if node.augment_dim === nothing
+        vec(x)
+    else
+        vec(vcat(x, zeros_like(x, node.augment_dim..., size(x, 2))))
+    end
+
+    mass_matrix = @ignore_derivatives begin
+        sz = N + ifelse(node.augment_dim === nothing, 0, node.augment_dim)
+        mass_matrix_batched = zeros(Float32, sz, sz, B)
+        @inbounds for k in 1:B
+            for i in
+                1:(node.nstates + ifelse(node.augment_dim === nothing, 0, node.augment_dim))
+                if i <= node.nstates
+                    mass_matrix_batched[i, i, k] = 1
+                else
+                    mass_matrix_batched[i + node.nconstraints, i + node.nconstraints, k] = 1
+                end
+            end
+        end
+        batched_3d_to_matrix(mass_matrix_batched)
+    end
+
+    prob = ODEProblem(ODEFunction{false}(dudt; mass_matrix), u₀, node.tspan, ps)
+
+    sol = solve(prob, node.solver; sensealg=InterpolatingAdjoint(), node.kwargs...)
+
+    stₙ = (;
+        model=model.st,
+        stats=AnyWrapper(get_sol_stats(sol)),
+        st.multiple_shooting,
+        st.training,
+    )
+
+    if st.training isa Val{false}
+        @set! sol.u = [reshape(u, :, B) for u in sol.u]
+        return sol, stₙ
+    end
+
+    return (
+        NeuralODESolution([reshape(u, :, B) for u in sol.u], sol.t, get_retcode(sol)), stₙ
+    )
 end

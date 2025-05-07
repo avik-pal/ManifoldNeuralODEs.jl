@@ -38,11 +38,15 @@ end
 function split_augmented_state(x::AbstractArray{T,N}, dim::Int) where {T,N}
     D = size(x, N - 1) - dim
     x₁ = x[ntuple(Returns(Colon()), N - 2)..., 1:D, :]
-    x₂ = x[ntuple(Returns(Colon()), N - 2)..., (D+1):size(x, N - 1), :]
+    x₂ = x[ntuple(Returns(Colon()), N - 2)..., (D + 1):size(x, N - 1), :]
     return x₁, x₂
 end
 
-default_abstol(::Type{T}) where {T} = real(oneunit(T)) * (eps(real(one(T))))^(4 // 5)
+function split_augmented_state(x::AbstractArray{T,N}, ::Nothing) where {T,N}
+    return x, similar(x, zeros(Int, N - 1)..., size(x, N))
+end
+
+default_abstol(::Type{T}) where {T} = real(oneunit(T)) * (eps(real(one(T))))^(4//5)
 
 @concrete struct NeuralODESolution
     u
@@ -55,7 +59,7 @@ function Base.show(io::IO, m::MIME"text/plain", sol::NeuralODESolution)
     print("t: ")
     show(io, m, sol.t)
     print("\nu: ")
-    show(io, m, sol.u)
+    return show(io, m, sol.u)
 end
 
 function Base.summary(sol::NeuralODESolution)
@@ -100,12 +104,12 @@ function unique_points(u_initial, t_initial, tspan; saveat=nothing, kwargs...)
     for (i, tᵢ) in enumerate(reverse(t))
         idx = searchsortedlast(view(t_initial, 1:idx_search_end), tᵢ)
         if idx != 0 && t_initial[idx] ≈ tᵢ
-            res[end-i+1] = u_initial[idx]
-            idxs[end-i+1] = idx
+            res[end - i + 1] = u_initial[idx]
+            idxs[end - i + 1] = idx
             idx_search_end = idx
-        elseif idx + 1 ≤ length(t_initial) && t_initial[idx+1] ≈ tᵢ
-            res[end-i+1] = u_initial[idx+1]
-            idxs[end-i+1] = idx + 1
+        elseif idx + 1 ≤ length(t_initial) && t_initial[idx + 1] ≈ tᵢ
+            res[end - i + 1] = u_initial[idx + 1]
+            idxs[end - i + 1] = idx + 1
             idx_search_end = idx + 1
         end
     end
@@ -153,18 +157,19 @@ function split_data_into_overlapping_batches(
     tjump::Integer,
 )
     # XXX: should we do a stochastic split here?
-    X_data, t_data, target_data =
-        (eltype(ode_data)[], typeof(time_data)[], typeof(ode_data)[])
-    for start_idx = 1:tjump:(length(time_data)-time_length_each)
+    X_data, t_data, target_data = (
+        eltype(ode_data)[], typeof(time_data)[], typeof(ode_data)[]
+    )
+    for start_idx in 1:tjump:(length(time_data) - time_length_each)
         push!(X_data, ode_data[start_idx])
-        push!(t_data, time_data[start_idx:(start_idx+time_length_each-1)])
-        push!(target_data, ode_data[start_idx:(start_idx+time_length_each-1)])
+        push!(t_data, time_data[start_idx:(start_idx + time_length_each - 1)])
+        push!(target_data, ode_data[start_idx:(start_idx + time_length_each - 1)])
     end
     if !isequal(last(last(t_data)), last(time_data))
         idx = length(time_data) - time_length_each + 1
         push!(X_data, ode_data[idx])
-        push!(t_data, time_data[idx:(idx+time_length_each-1)])
-        push!(target_data, ode_data[idx:(idx+time_length_each-1)])
+        push!(t_data, time_data[idx:(idx + time_length_each - 1)])
+        push!(target_data, ode_data[idx:(idx + time_length_each - 1)])
     end
     return X_data, t_data, target_data
 end
@@ -184,6 +189,18 @@ function compute_mse_loss(
     return loss / length(pred_data)
 end
 
+function batched_3d_to_matrix(x::AbstractArray{T, 3}) where {T}
+    M, N, B = size(x)
+    y = zeros(T, M * B, N * B)
+    i, j = 1, 1
+    @inbounds for k in 1:B
+        y[i:(i + M - 1), j:(j + N - 1)] .= x[:, :, k]
+        i += M
+        j += N
+    end
+    return y
+end
+
 # some batched functions
 module BatchedOps
 
@@ -200,7 +217,7 @@ using LinearAlgebra: LinearAlgebra
 
 @inline cat1(x, y) = vcat(x, y)
 @inline cat2(x, y) = hcat(x, y)
-for i = 3:10
+for i in 3:10
     fname = Symbol("cat", i)
     @eval @inline $(fname)(x, y) = cat(x, y; dims=$(Val(i)))
 end
@@ -216,9 +233,7 @@ end
 end
 
 @generated function map(
-    f::F,
-    X::AbstractArray{T,N},
-    Y::AbstractArray{T2,N2},
+    f::F, X::AbstractArray{T,N}, Y::AbstractArray{T2,N2}
 ) where {F,T,N,T2,N2}
     cat_fn = Symbol("cat", N)
     return quote

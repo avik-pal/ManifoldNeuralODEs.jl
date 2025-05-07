@@ -26,8 +26,8 @@ end
 
 function (model::SecondOrderDynamics)(x::AbstractArray, ps, st)
     @assert iseven(size(x, 1)) "The input must be of even length!"
-    positions = selectdim(x, 1, ((size(x, 1)÷2)+1):size(x, 1))
+    positions = selectdim(x, 1, ((size(x, 1) ÷ 2) + 1):size(x, 1))
     pred, stₙ = model.model(x, ps, st)
-    velocities = selectdim(pred, 1, 1:(size(x, 1)÷2))
+    velocities = selectdim(pred, 1, 1:(size(x, 1) ÷ 2))
     return vcat(positions, velocities), stₙ
 end

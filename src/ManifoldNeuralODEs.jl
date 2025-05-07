@@ -5,7 +5,8 @@ using Reexport: @reexport
 using ArrayInterface, ADTypes, ConcreteStructs, FastClosures, Functors, Random
 @reexport using Lux, LuxLib, NNlib
 using ChainRulesCore, Tracker, Zygote
-@reexport using OrdinaryDiffEqTsit5, SciMLSensitivity
+@reexport using OrdinaryDiffEqTsit5,
+    OrdinaryDiffEqRosenbrock, OrdinaryDiffEqNonlinearSolve, SciMLSensitivity
 using LinearSolve, LinearAlgebra, DiffEqCallbacks, SciMLBase
 using Setfield
 
@@ -56,7 +57,7 @@ export BatchedOps
 export NeuralODESolution
 export multiple_shooting
 
-export NeuralODE, StabilizedNeuralODE, ManifoldProjectedNeuralODE
+export NeuralODE, StabilizedNeuralODE, ManifoldProjectedNeuralODE, MassMatrixNeuralODE
 export ArbitraryTimeNeuralODE
 export SecondOrderDynamics
 

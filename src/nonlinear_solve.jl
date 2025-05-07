@@ -1,16 +1,7 @@
 abstract type AbstractBatchedNonlinearAlgorithm <: AbstractSimpleNonlinearSolveAlgorithm end
 
 const BatchedNonlinearSolution{T,N,uType,R,P,O,uType2,S,Tr} = SciMLBase.NonlinearSolution{
-    T,
-    N,
-    uType,
-    R,
-    P,
-    <:AbstractBatchedNonlinearAlgorithm,
-    O,
-    uType2,
-    S,
-    Tr,
+    T,N,uType,R,P,<:AbstractBatchedNonlinearAlgorithm,O,uType2,S,Tr
 }
 
 @concrete struct SingleFactorizeBatchedNewtonRaphson <: AbstractBatchedNonlinearAlgorithm
@@ -39,7 +30,7 @@ function SciMLBase.__solve(
     fλ_old = copy(fλ)
 
     iters = 0
-    for _ = 1:maxiters
+    for _ in 1:maxiters
         iters += 1
         if maximum(abs, fλ) < abstol
             internal_solve_failed = false
@@ -62,12 +53,7 @@ function SciMLBase.__solve(
 
     retcode = internal_solve_failed ? ReturnCode.ConvergenceFailure : ReturnCode.Success
     return SciMLBase.build_solution(
-        prob,
-        alg,
-        λ,
-        fλ;
-        retcode,
-        stats=SciMLBase.NLStats(iters, 1, 1, 1, iters),
+        prob, alg, λ, fλ; retcode, stats=SciMLBase.NLStats(iters, 1, 1, 1, iters)
     )
 end
 
@@ -95,7 +81,7 @@ function SciMLBase.__solve(
     fλ_old = copy(fλ)
 
     iters = 0
-    for _ = 1:maxiters
+    for _ in 1:maxiters
         iters += 1
         if maximum(abs, fλ) < abstol
             internal_solve_failed = false
@@ -173,7 +159,7 @@ function SciMLSensitivity.SteadyStateAdjointProblem(
     p === SciMLBase.NullParameters() && error(
         "Your model does not have parameters, and thus it is impossible to calculate \
          the derivative of the solution with respect to the parameters. Your model \
-         must have parameters to use parameter sensitivity calculations!",
+         must have parameters to use parameter sensitivity calculations!"
     )
 
     y = sol.u
@@ -208,8 +194,7 @@ function SciMLSensitivity.SteadyStateAdjointProblem(
         # @. J = ifelse(isnan(J), false, J) # safeguard against NaNs
         λ = try
             -BatchedOps.ldiv!!(
-                BatchedOps.lu!(BatchedOps.adjoint(J)),
-                reshape(dgdu_val, size(u0)),
+                BatchedOps.lu!(BatchedOps.adjoint(J)), reshape(dgdu_val, size(u0))
             )
         catch err
             @error "Failed to solve the linear system. Returning a dummy solution." err

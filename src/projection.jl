@@ -15,11 +15,7 @@ end
 end
 
 function SimpleManifoldProjection(
-    g;
-    jacobian_ad=AutoForwardDiff(),
-    manifold_jacobian=nothing,
-    save=true,
-    kwargs...,
+    g; jacobian_ad=AutoForwardDiff(), manifold_jacobian=nothing, save=true, kwargs...
 )
     affect! = SimpleManifoldProjection(g, jacobian_ad, manifold_jacobian, kwargs)
     return DiscreteCallback(Returns(true), affect!; save_positions=(false, save))
@@ -37,7 +33,7 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, _, t)
 
     f = @closure λ -> proj.g(
         u .+ BatchedOps.vec(
-            batched_matmul(BatchedOps.adjoint(J), BatchedOps.reshape(λ, :, 1)),
+            batched_matmul(BatchedOps.adjoint(J), BatchedOps.reshape(λ, :, 1))
         ),
         t,
     )
@@ -50,7 +46,7 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, _, t)
     abstol = :abstol ∈ keys(proj.kwargs) ? proj.kwargs[:abstol] : default_abstol(eltype(u))
     maxiters = :maxiters ∈ keys(proj.kwargs) ? proj.kwargs[:maxiters] : 100
 
-    for _ = 1:maxiters
+    for _ in 1:maxiters
         if maximum(abs, fλ) < abstol
             internal_solve_failed = false
             break
@@ -68,7 +64,7 @@ function perform_affect!(integrator, proj::SimpleManifoldProjection, u, _, t)
         u .+
         BatchedOps.vec(batched_matmul(BatchedOps.adjoint(J), BatchedOps.reshape(λ, :, 1)))
     copyto!(integrator.u, u′)
-    return
+    return nothing
 end
 
 @concrete struct ManifoldProjection <: AbstractManifoldProjectionAlgorithm
@@ -87,8 +83,9 @@ function ManifoldProjection(
     single_factorize::Bool=true,
     kwargs...,
 )
-    affect! =
-        ManifoldProjection(g, jacobian_ad, manifold_jacobian, kwargs, single_factorize)
+    affect! = ManifoldProjection(
+        g, jacobian_ad, manifold_jacobian, kwargs, single_factorize
+    )
     return DiscreteCallback(Returns(true), affect!; save_positions=(false, save))
 end
 
@@ -101,11 +98,7 @@ function perform_affect!(integrator, proj::ManifoldProjection, u, p, t)
 end
 
 function perform_single_factorize_manifold_projection!(
-    integrator,
-    proj::ManifoldProjection,
-    u::AbstractArray{T,N},
-    _,
-    t,
+    integrator, proj::ManifoldProjection, u::AbstractArray{T,N}, _, t
 ) where {T,N}
     J = if proj.manifold_jacobian === nothing
         batched_jacobian(Base.Fix2(proj.g, t), proj.jacobian_ad, u)
@@ -115,16 +108,16 @@ function perform_single_factorize_manifold_projection!(
 
     if any(!isfinite, J)
         SciMLBase.terminate!(integrator, ReturnCode.Unstable)
-        return
+        return nothing
     end
 
-    us = prod(size(u)[1:(N-1)])
+    us = prod(size(u)[1:(N - 1)])
 
     uJ = vcat(BatchedOps.vec(u), BatchedOps.vec(J))
 
     fetch_uJ = @closure uJ -> begin
         u′ = view(uJ, 1:us, :)
-        J′ = reshape(view(uJ, (us+1):size(uJ, 1), :), size(J))
+        J′ = reshape(view(uJ, (us + 1):size(uJ, 1), :), size(J))
         return u′, J′
     end
 
@@ -133,10 +126,7 @@ function perform_single_factorize_manifold_projection!(
         return proj.g(
             reshape(
                 u′ .+ BatchedOps.vec(
-                    batched_mul(
-                        BatchedOps.adjoint(J′),
-                        BatchedOps.reshape(λ, :, 1),
-                    ),
+                    batched_mul(BatchedOps.adjoint(J′), BatchedOps.reshape(λ, :, 1))
                 ),
                 size(u),
             ),
@@ -163,8 +153,7 @@ function perform_single_factorize_manifold_projection!(
                 u .+ reshape(
                     BatchedOps.vec(
                         batched_matmul(
-                            BatchedOps.adjoint(J),
-                            BatchedOps.reshape(sol.u, :, 1),
+                            BatchedOps.adjoint(J), BatchedOps.reshape(sol.u, :, 1)
                         ),
                     ),
                     size(u),
@@ -175,7 +164,7 @@ function perform_single_factorize_manifold_projection!(
         uₛ =
             u .+ reshape(
                 BatchedOps.vec(
-                    batched_matmul(BatchedOps.adjoint(J), BatchedOps.reshape(sol, :, 1)),
+                    batched_matmul(BatchedOps.adjoint(J), BatchedOps.reshape(sol, :, 1))
                 ),
                 size(u),
             )
@@ -184,21 +173,17 @@ function perform_single_factorize_manifold_projection!(
         error("Support for $(typeof(sol)) not implemented yet...")
     end
 
-    return
+    return nothing
 end
 
 function perform_robust_manifold_projection!(
-    integrator,
-    proj::ManifoldProjection,
-    u::AbstractArray{T,N},
-    _,
-    t,
+    integrator, proj::ManifoldProjection, u::AbstractArray{T,N}, _, t
 ) where {T,N}
-    us = prod(size(u)[1:(N-1)])
+    us = prod(size(u)[1:(N - 1)])
 
     fetch_zλ = @closure zλ -> begin
         z′ = view(zλ, 1:us, :)
-        λ′ = view(zλ, (us+1):size(zλ, 1), :)
+        λ′ = view(zλ, (us + 1):size(zλ, 1), :)
         return z′, λ′
     end
 
@@ -214,7 +199,7 @@ function perform_robust_manifold_projection!(
         end
 
         Jᵀλ′ = BatchedOps.vec(
-            batched_mul(BatchedOps.adjoint(J), BatchedOps.reshape(λ′, :, 1)),
+            batched_mul(BatchedOps.adjoint(J), BatchedOps.reshape(λ′, :, 1))
         )
         z_resid = z′ .- u .- Jᵀλ′
 
@@ -223,8 +208,9 @@ function perform_robust_manifold_projection!(
 
     λ = BatchedOps.vec(zero(proj.g(u, t)))
 
-    internal_prob =
-        NonlinearProblem(NonlinearFunction{false}(f), vcat(BatchedOps.vec(u), λ), u)
+    internal_prob = NonlinearProblem(
+        NonlinearFunction{false}(f), vcat(BatchedOps.vec(u), λ), u
+    )
     sol = solve(internal_prob, BatchedNewtonRaphson(proj.jacobian_ad); proj.kwargs...)
 
     if sol isa SciMLBase.NonlinearSolution
@@ -241,7 +227,7 @@ function perform_robust_manifold_projection!(
         error("Support for $(typeof(sol)) not implemented yet...")
     end
 
-    return
+    return nothing
 end
 
 # Base.getindex(A::SciMLBase.AbstractNoTimeSolution, I::Vararg{Int, N}) where {N} = A.u[I...]

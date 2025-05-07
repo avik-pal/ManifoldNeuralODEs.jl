@@ -38,7 +38,7 @@ function Optimisers.apply!(o::StochasticLBFGS, state, x::AbstractArray{T}, dx) w
     update_YS!(o, state, x, dx)
     p = search_direction(o, state, dx)
     converged = false
-    for _ = 1:(o.maxiters)
+    for _ in 1:(o.maxiters)
         @. state.ξ = x + state.α * p
         converged, fξ = acceptance_indicator(o, state, state.ξ)
         @set! state.α =
@@ -64,7 +64,7 @@ function update_YS!(o::StochasticLBFGS, state, x, dx)
     S[:, ind] .= x .- x_old
     dx_old .= dx
     x_old .= x
-    return
+    return nothing
 end
 
 # XXX: This is too heavily allocating
