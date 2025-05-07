@@ -326,11 +326,14 @@ function (node::MassMatrixNeuralODE)(x::AbstractArray{T,2}, ps, st) where {T}
     )
 
     if st.training isa Val{false}
-        @set! sol.u = [reshape(u, :, B) for u in sol.u]
+        @set! sol.u = [reshape(u, :, B)[1:(node.nstates), :] for u in sol.u]
         return sol, stₙ
     end
 
     return (
-        NeuralODESolution([reshape(u, :, B) for u in sol.u], sol.t, get_retcode(sol)), stₙ
+        NeuralODESolution(
+            [reshape(u, :, B)[1:(node.nstates), :] for u in sol.u], sol.t, get_retcode(sol)
+        ),
+        stₙ,
     )
 end
