@@ -316,7 +316,12 @@ function (node::MassMatrixNeuralODE)(x::AbstractArray{T,2}, ps, st) where {T}
 
     prob = ODEProblem(ODEFunction{false}(dudt; mass_matrix), u₀, node.tspan, ps)
 
-    sol = solve(prob, node.solver; sensealg=InterpolatingAdjoint(), node.kwargs...)
+    sol = solve(
+        prob,
+        node.solver;
+        sensealg=InterpolatingAdjoint(; autojacvec=AutoZygote()),
+        node.kwargs...,
+    )
 
     stₙ = (;
         model=model.st,

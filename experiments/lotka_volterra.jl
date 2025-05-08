@@ -78,8 +78,9 @@ function main(
         wandb_run_name *= "_gamma-$(gamma)"
     end
 
+    indims = kind == "mass_matrix" ? 3 : 2
     base_model = Chain(
-        Dense(2 => hidden_dims, tanh),
+        Dense(indims => hidden_dims, tanh),
         [Dense(hidden_dims => hidden_dims, tanh) for _ in 1:(nhidden - 1)]...,
         Dense(hidden_dims => 2),
     )
@@ -118,6 +119,17 @@ function main(
             jacobian_ad=AutoForwardDiff(),
             ode_solver_options...,
         )
+    elseif kind == "mass_matrix"
+        node = MassMatrixNeuralODE(
+            base_model,
+            constraints,
+            extrema(target_tsteps),
+            Rodas5P(; autodiff=false);
+            nconstraints=1,
+            nstates=2,
+            ode_solver_options...,
+        )
+        pretrain_node = node
     else
         error("Unknown kind of model: $(kind)")
     end
@@ -149,6 +161,7 @@ model_vanilla, ps_vanilla = main("vanilla")
 # ) # Fails due to NaN in the loss
 model_projected, ps_projected = main("projected")
 model_stabilized, ps_stabilized = main("stabilized")
+# model_mass_matrix, ps_mass_matrix = main("mass_matrix")
 
 function load_ckpt(path, args...; kwargs...)
     model = main(args...; kwargs..., only_model=true)
