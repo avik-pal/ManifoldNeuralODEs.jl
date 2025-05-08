@@ -47,7 +47,7 @@ function LuxLibTrackerExt.tracker_data(
 end
 
 function CRC.rrule(::Type{NNlib.BatchedAdjoint}, x::AbstractArray{T,3}) where {T}
-    ∇BatchedAdjoint(Δx) = NoTangent(), parent(Δx)
+    ∇BatchedAdjoint(Δx) = NoTangent(), parent(CRC.unthunk(Δx))
     return NNlib.BatchedAdjoint(x), ∇BatchedAdjoint
 end
 
